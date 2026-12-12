@@ -29,7 +29,7 @@
 
 ## 验证与来源
 
-Release 构建将警告视为错误。核心测试通过 1,709 项，默认跳过 1 项超大画布内存测试。英语和简体中文分别用独立设置目录运行 `--interaction-checks`、`--windows-checks`、`--panel-checks`、`--file-workflow-checks`、`--painting-checks`、`--tool-options-checks`、`--image-workspace-checks` 和 `--color-checks`。扩展了面板编辑、定位手势、笔触、分层导出、剪贴关系和深度解码的回归测试。
+Release 构建将警告视为错误。本地默认核心测试通过 1,709 项。另设 COMPOSITOR_SPIKE=1 重跑，含 30,000 × 8,000 分块导出的 1,710 项均通过。CI 缺少 FFmpeg 时会跳过真实视频导入测试。英语和简体中文分别用独立设置目录运行 `--interaction-checks`、`--windows-checks`、`--panel-checks`、`--file-workflow-checks`、`--painting-checks`、`--tool-options-checks`、`--image-workspace-checks` 和 `--color-checks`。扩展了面板编辑、定位手势、笔触、分层导出、剪贴关系和深度解码的回归测试。
 
 沿用 32 DIP 标题栏和既有浮窗规范。菜单与提示显示同一实际快捷键，跨面板交互取消滚动冲突。imagegen 图标参考稿保留作历史记录。上游界面文件指纹见 [UPSTREAM-UI.json](../UPSTREAM-UI.json)，运行时保留 Windows 图标与布局。
 

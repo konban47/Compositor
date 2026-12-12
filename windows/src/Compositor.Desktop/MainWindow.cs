@@ -1489,7 +1489,7 @@ public sealed partial class MainWindow : Window
         if (_tabs.Count != 1) throw new InvalidOperationException("closing the last tab left nothing to work in");
         if (_document is not null) throw new InvalidOperationException("the last tab still holds a document");
         if (_rows.Count != 0) throw new InvalidOperationException("the panel still holds rows with nothing open");
-        if (_open.Name != "Untitled") throw new InvalidOperationException("the tab left behind is not a fresh one");
+        if (_open.Name != Localize.Text("Untitled")) throw new InvalidOperationException("the tab left behind is not a fresh one");
         return string.Join(Environment.NewLine, report);
     }
 
@@ -2666,7 +2666,10 @@ public sealed partial class MainWindow : Window
     /// </summary>
     private static Slider AmountIn(Window dialog, string label)
     {
-        var row = dialog.GetVisualDescendants().OfType<StackPanel>().FirstOrDefault(candidate =>
+        // Editable filter rows are grids. Prefer the invariant field ID over the translated caption.
+        var tagged = dialog.GetVisualDescendants().OfType<Slider>().FirstOrDefault(s => s.IsEffectivelyVisible && Equals(s.Tag, label));
+        if (tagged is not null) return tagged;
+        var row = dialog.GetVisualDescendants().OfType<Panel>().FirstOrDefault(candidate =>
             candidate.Children.OfType<TextBlock>().Any(text => text.Text == label || text.Text == Localize.Text(label))
             && candidate.Children.OfType<Slider>().Any());
         return row?.Children.OfType<Slider>().FirstOrDefault()
