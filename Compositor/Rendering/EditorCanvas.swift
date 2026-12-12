@@ -8,13 +8,12 @@ struct EditorCanvas: NSViewRepresentable {
         view.consumeFocusRequest(session.canvasFocusRequest)
         _ = session.showsTransformControls // observed here so ⌘H redraws the transform box at once
         _ = session.hiddenSelectionEdges // and the selection's outline
-        _ = session.showsGrid
-        _ = session.layoutGrid
-        _ = session.gridAppearance
+        _ = session.visibleGrid
         _ = session.showsGuides
         _ = session.extrasHideGuides
         _ = session.guideDrag
         _ = session.document?.guides
+        _ = session.moviePreview
         view.synchronizeDisplay()
         view.window?.isDocumentEdited = session.isModified
     }
@@ -116,6 +115,19 @@ final class CanvasView: NSView {
             || session.filterEdit?.samplesDefringe == true
             || session.filterEdit?.drawingCameraRawGeometryGuide == true
     }
+    /// Whether a click on the canvas places something of the open filter's (Volumetric Light's light, RGB Split's
+    /// center, Progressive Blur's line) rather than using the tool: the tool's cursor and brush
+    /// outline give way to a crosshair.
+    private var placingOnCanvas: Bool {
+        guard let edit = session.filterEdit else { return false }
+        switch edit.kind {
+        case .volumetricLight: return session.colorPicker == nil
+        case .rgbSplit: return edit.settings.rgbSplitRadial
+        case .progressiveBlur: return true
+        default: return false
+        }
+    }
+    private var displayedPlacing = false
     /// View point where a targeted-adjustment drag began.
     private var hueTargetStart: CGPoint?
     private var samplingColor = false
@@ -221,7 +233,32 @@ final class CanvasView: NSView {
     }
     /// Photoshop's duplicate pointer: a black arrow over a white one offset behind it. Shown where a
     /// drag copies — Option-dragging a layer, Cmd-Option-dragging selected pixels.
-    static let duplicateCursor = arrowCursor([(offset: 5, fill: .white, outline: .black), (offset: 0, fill: .black, outline: .white)])
+    /// Option-dragging a layer copies it: Photoshop's pointer for that, a black arrowhead with a white one behind it to the
+    /// right, neither with a stem, so the two stay apart at cursor size. The black one's tip is the click point.
+    static let duplicateCursor: NSCursor = {
+        // Room round the tip for the outline and shadow, as the other arrows have.
+        let margin: CGFloat = 4
+        func head(_ dx: CGFloat, _ dy: CGFloat) -> NSBezierPath {
+            let path = NSBezierPath()
+            // Drawn a point above the hot spot, so it sits where the system arrow and the Move and transform
+            // pointers do: switching to it with Option, nothing seems to jump.
+            let top = margin - 1
+            path.move(to: NSPoint(x: margin + dx, y: top + dy))
+            path.line(to: NSPoint(x: margin + dx, y: top + dy + 13))
+            path.line(to: NSPoint(x: margin + dx + 3.8, y: top + dy + 10))
+            path.line(to: NSPoint(x: margin + dx + 9.5, y: top + dy + 10))
+            path.close()
+            path.lineJoinStyle = .round
+            return path
+        }
+        // Outlined and shadowed as the app's other pointers are: each line width is twice the outline that shows.
+        let copy = head(7.5, 3.5)
+        copy.lineWidth = 1.1
+        let pointer = head(0, 0)
+        pointer.lineWidth = 2.2
+        return outlinedCursor(size: NSSize(width: 28, height: 28), hotSpot: NSPoint(x: margin, y: margin),
+                              [(copy, .white, .black), (pointer, .black, .white)])
+    }()
     /// A white arrow over a transform handle that distorts when dragged (Cmd held, or already distorted).
     static let distortCursor = arrowCursor([(offset: 0, fill: .white, outline: .black)])
     /// Photoshop's Move pointer: the arrow with a small four-way arrow at its lower right. Shown wherever
@@ -434,23 +471,63 @@ final class CanvasView: NSView {
     private var displayedCropRect: CGRect?
     private var displayedTransformGeometry: TransformOverlayGeometry?
     private var hoverTrackingArea: NSTrackingArea?
-    private static let rotationCursor: NSCursor = {
-        let symbol = NSImage(systemSymbolName: "arrow.triangle.2.circlepath", accessibilityDescription: "Rotate")!
-        let white = symbol.withSymbolConfiguration(.init(paletteColors: [.white]))!
-        let black = symbol.withSymbolConfiguration(.init(paletteColors: [.black]))!
-        let image = NSImage(size: NSSize(width: 24, height: 24), flipped: false) { _ in
-            let glyph = CGRect(x: 2, y: 2, width: 20, height: 20)
-            // Expand the white silhouette, then draw the black symbol on top.
-            for step in 0..<16 {
-                let angle = CGFloat(step) * .pi / 8
-                white.draw(in: glyph.offsetBy(dx: cos(angle) * 1.25, dy: sin(angle) * 1.25))
+    /// The rotate pointer: a curved double arrow wrapped around the corner it's beside, turned to face out from the
+    /// box through that corner (`angle`, y up), in sixteen steps, made once each.
+    private static var rotationCursors: [Int: NSCursor] = [:]
+    static func rotationCursor(angle: CGFloat) -> NSCursor {
+        let steps = 16
+        let step = ((Int((angle / (2 * .pi) * CGFloat(steps)).rounded()) % steps) + steps) % steps
+        if let cursor = rotationCursors[step] { return cursor }
+        let turn = CGFloat(step) / CGFloat(steps) * 2 * .pi
+        let size: CGFloat = 28
+        let image = NSImage(size: NSSize(width: size, height: size), flipped: false) { _ in
+            guard let context = NSGraphicsContext.current?.cgContext else { return false }
+            context.translateBy(x: size / 2, y: size / 2)
+            context.rotate(by: turn)
+            // Facing right: a gentle arc bulging outward around a center behind it, and at each end a solid head
+            // pointing on along the arc, so the curve and its arrows read apart even this small.
+            // Three quarters of its first size, so it sits level with the corner resize arrows; the lines keep their weight.
+            let scale: CGFloat = 0.75
+            let radius: CGFloat = 10.5 * scale, center = CGPoint(x: -6.5 * scale, y: 0), sweep: CGFloat = .pi / 4.4
+            let arc = CGMutablePath()
+            arc.addArc(center: center, radius: radius, startAngle: -sweep, endAngle: sweep, clockwise: false)
+            let heads = CGMutablePath()
+            for end in [-sweep, sweep] {
+                let base = CGPoint(x: center.x + cos(end) * radius, y: center.y + sin(end) * radius)
+                // The way the arc runs at this end, away from its middle.
+                let sign: CGFloat = end > 0 ? 1 : -1
+                let along = CGVector(dx: -sin(end) * sign, dy: cos(end) * sign)
+                let side = CGVector(dx: -along.dy, dy: along.dx)
+                heads.move(to: CGPoint(x: base.x + along.dx * 5.5 * scale, y: base.y + along.dy * 5.5 * scale))
+                heads.addLine(to: CGPoint(x: base.x + side.dx * 3.6 * scale, y: base.y + side.dy * 3.6 * scale))
+                heads.addLine(to: CGPoint(x: base.x - side.dx * 3.6 * scale, y: base.y - side.dy * 3.6 * scale))
+                heads.closeSubpath()
             }
-            black.draw(in: glyph)
+            // A white outline first, so it shows on dark and light alike, then the black arrow over it.
+            context.setLineCap(.round)
+            context.setLineJoin(.round)
+            context.setStrokeColor(NSColor.white.cgColor)
+            context.setFillColor(NSColor.white.cgColor)
+            context.setLineWidth(4.2)
+            context.addPath(arc)
+            context.strokePath()
+            context.setLineWidth(2.6)
+            context.addPath(heads)
+            context.drawPath(using: .fillStroke)
+            context.setStrokeColor(NSColor.black.cgColor)
+            context.setFillColor(NSColor.black.cgColor)
+            context.setLineWidth(1.5)
+            context.addPath(arc)
+            context.strokePath()
+            context.addPath(heads)
+            context.fillPath()
             return true
         }
-        return NSCursor(image: image, hotSpot: NSPoint(x: 12, y: 12))
-    }()
-    private static let eyedropperCursor = makeEyedropperCursor(badge: nil)
+        let cursor = NSCursor(image: image, hotSpot: NSPoint(x: size / 2, y: size / 2))
+        rotationCursors[step] = cursor
+        return cursor
+    }
+    static let eyedropperCursor = makeEyedropperCursor(badge: nil)
     /// Color Range's eyedroppers while Shift (add) or Option (take away) is held, or its + or − one is chosen.
     private static let eyedropperAddCursor = makeEyedropperCursor(badge: "plus")
     private static let eyedropperRemoveCursor = makeEyedropperCursor(badge: "minus")
@@ -597,7 +674,7 @@ final class CanvasView: NSView {
         let state = DisplayState(brushRevision: session.brushRevision, pixelGrid: session.showsPixelGrid, documentID: document?.id, size: document?.size, renderBounds: renderBounds, viewport: session.viewport,
             layers: (document.map { $0.layers.contains(where: { $0.maskSourceID != nil }) ? $0.layers : $0.renderLayers } ?? []).filter { $0.asset != nil || $0.adjustment != nil }.map {
                 DisplayState.Layer(id: $0.id, transform: session.displayedTransform(for: $0),
-                                   imageID: session.displayedAsset(for: $0).map { ObjectIdentifier($0.image) }, maskID: session.displayedLayer(for: $0).mask?.enabledImage.map { ObjectIdentifier($0) }, maskSourceID: $0.maskSourceID, parentID: $0.parentID, visible: visible.contains($0.id), opacity: (opacities[$0.id] ?? $0.opacity), blendMode: session.displayedBlendMode(for: $0), adjustment: $0.adjustment, effects: $0.effects,
+                                   imageID: session.displayedAsset(for: $0, onCanvas: true).map { ObjectIdentifier($0.image) }, maskID: session.displayedLayer(for: $0, onCanvas: true).mask?.enabledImage.map { ObjectIdentifier($0) }, maskSourceID: $0.maskSourceID, parentID: $0.parentID, visible: visible.contains($0.id), opacity: (opacities[$0.id] ?? $0.opacity), blendMode: session.displayedBlendMode(for: $0), adjustment: $0.adjustment, effects: $0.effects,
                                    maskPlacement: session.displayedMaskPlacement(for: $0))
             },
             folderMasks: (document?.layers ?? []).filter { $0.isGroup && $0.mask != nil }.map {
@@ -644,6 +721,14 @@ final class CanvasView: NSView {
             }
             // Color Range's panel appears, and takes the focus, a moment after it opens.
             if session.colorRange != nil { keepColorRangeCursor(); keepColorRangeCursor(after: 0.15) }
+        }
+        if displayedPlacing != placingOnCanvas {
+            displayedPlacing = placingOnCanvas
+            window?.invalidateCursorRects(for: self)
+            if session.document != nil, let window, !spaceHeld, !picking,
+               bounds.contains(convert(window.mouseLocationOutsideOfEventStream, from: nil)) {
+                if placingOnCanvas { NSCursor.crosshair.set() } else { restoreToolCursor() }
+            }
         }
         if displayedCropRect != transformOverlay.cropViewRect {
             displayedCropRect = transformOverlay.cropViewRect
@@ -709,6 +794,7 @@ final class CanvasView: NSView {
     }
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        updateCanvasAppearance()
         syncGeometry()
         if let modifierMonitor { NSEvent.removeMonitor(modifierMonitor); self.modifierMonitor = nil }
         if let keyMonitor { NSEvent.removeMonitor(keyMonitor); self.keyMonitor = nil }
@@ -888,8 +974,25 @@ final class CanvasView: NSView {
         }
     }
 
+    private var surroundGray: CGFloat = 0.105
+    private var canvasShadowOpacity: CGFloat = 0.35
+    private var checkerboardTones = CompositorAppearance.darkCheckerboard
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        updateCanvasAppearance()
+        needsDisplay = true
+    }
+
+    private func updateCanvasAppearance() {
+        let light = CompositorAppearance.isLight(effectiveAppearance)
+        surroundGray = light ? CompositorAppearance.lightSurroundWhite : 0.105
+        canvasShadowOpacity = light ? 0.175 : 0.35
+        checkerboardTones = light ? CompositorAppearance.lightCheckerboard : CompositorAppearance.darkCheckerboard
+    }
+
     /// The gray around the canvas, black in Canvas Only (F).
-    private var surround: CGFloat { session.canvasOnly ? 0 : 0.105 }
+    private var surround: CGFloat { session.canvasOnly ? 0 : surroundGray }
 
     override func draw(_ dirtyRect: NSRect) {
         // The grid and a text frame being dragged follow the pixels under them.
@@ -907,13 +1010,13 @@ final class CanvasView: NSView {
         guard rect.intersects(bounds), rect.intersects(dirtyRect) else { return }
         context.saveGState()
         context.setShadow(offset: CGSize(width: 0, height: 3), blur: 14,
-                          color: NSColor.black.withAlphaComponent(0.35).cgColor)
+                          color: NSColor.black.withAlphaComponent(canvasShadowOpacity).cgColor)
         context.setFillColor(NSColor(white: 0.26, alpha: 1).cgColor)
         context.fill(rect)
         context.restoreGState()
         context.saveGState()
         context.clip(to: rect.intersection(dirtyRect))
-        context.setFillColor(NSColor(white: 0.30, alpha: 1).cgColor)
+        context.setFillColor(NSColor(white: checkerboardTones.base, alpha: 1).cgColor)
         context.fill(rect)
         // Work scales with the visible viewport, not document dimensions.
         let tile: CGFloat = 10
@@ -923,7 +1026,7 @@ final class CanvasView: NSView {
             let maxX = Int(ceil((visible.maxX - rect.minX) / tile))
             let minY = Int(floor((visible.minY - rect.minY) / tile))
             let maxY = Int(ceil((visible.maxY - rect.minY) / tile))
-            context.setFillColor(NSColor(white: 0.35, alpha: 1).cgColor)
+            context.setFillColor(NSColor(white: checkerboardTones.alternate, alpha: 1).cgColor)
             for row in minY..<maxY {
                 for column in minX..<maxX where (row + column).isMultiple(of: 2) {
                     context.fill(CGRect(x: rect.minX + CGFloat(column) * tile,
@@ -1023,7 +1126,7 @@ final class CanvasView: NSView {
         let byID = Dictionary(uniqueKeysWithValues: document.layers.map { ($0.id, $0) })
         func drawOwn(_ id: UUID, _ context: CGContext) {
             guard let layer = byID[id] else { return }
-            let displayedLayer = session.displayedLayer(for: layer)
+            let displayedLayer = session.displayedLayer(for: layer, onCanvas: true)
             let displayedAsset = displayedLayer.asset
             let displayedMask = displayedLayer.mask
             // Text being edited draws as it will be committed, in its place among the layers.
@@ -1099,9 +1202,11 @@ final class CanvasView: NSView {
                     limit: session.transformEdit != nil ? min(2048, steady) : steady)
             }()
             // A stroke or drop shadow is drawn around the layer's pixels, on a canvas grown to hold it.
+            // While a color adjustment or filter previews, the effects are made from what it shows.
+            let colorPreview = stroke == nil ? session.colorPreviewLayer(for: displayedLayer, transform: transform) : nil
             if stroke == nil, displayedAsset != nil,
-               let effects = session.effectsPreviews.preview(for: displayedLayer, mask: mask, transform: transform,
-                    maskPlacement: session.displayedMaskPlacement(for: layer), completion: { [weak self] in
+               let effects = session.effectsPreviews.preview(for: colorPreview ?? displayedLayer, mask: mask, transform: transform,
+                    maskPlacement: session.displayedMaskPlacement(for: layer), followsPreview: colorPreview != nil, completion: { [weak self] in
                         self?.needsDisplay = true
                     }) {
                 // A seeded preview carries the place it belongs; everything else is the layer's box plus its margin.
@@ -1175,11 +1280,11 @@ final class CanvasView: NSView {
                     image: previous?.raster == nil ? previous?.image : nil, raster: previous?.raster,
                     transform: transform, center: center(transform.center), scale: scale,
                     opacity: opacity, blendMode: blendMode(of: layer), in: context)
-            } else if let asset = session.displayedAsset(for: layer), let raster = asset.raster, session.hueSaturation?.previewImage(for: layer.id) == nil && session.levels?.previewImage(for: layer.id) == nil && session.filterEdit?.previewImage(for: layer.id) == nil {
+            } else if let asset = session.displayedAsset(for: layer, onCanvas: true), let raster = asset.raster, session.hueSaturation?.previewImage(for: layer.id) == nil && session.levels?.previewImage(for: layer.id) == nil && session.filterEdit?.previewImage(for: layer.id) == nil {
                 TiledLayerRenderer.drawRaster(raster, transform: transform, center: center(transform.center), scale: scale,
                     opacity: opacity, blendMode: blendMode(of: layer),
                     mask: mask, in: context)
-            } else if let image = session.filterEdit?.previewImage(for: layer.id) ?? session.levels?.previewImage(for: layer.id) ?? session.hueSaturation?.previewImage(for: layer.id) ?? session.displayedAsset(for: layer)?.image {
+            } else if let image = session.filterEdit?.previewImage(for: layer.id) ?? session.levels?.previewImage(for: layer.id) ?? session.hueSaturation?.previewImage(for: layer.id) ?? session.displayedAsset(for: layer, onCanvas: true)?.image {
                 // LayerRenderer picks a sharp reduction for the image and its mask itself.
                 LayerRenderer.draw(image, transform: transform,
                     center: center(transform.center), scale: scale,
@@ -1189,9 +1294,21 @@ final class CanvasView: NSView {
         }
         // The shape being dragged out previews where its layer will go — above the active layer — rather than over
         // everything, so the layers above it cover it as they will once it is made.
+        // Over the top of a clipping stack, the new layer won't be clipped, so the shape previews above the whole stack,
+        // unclipped, rather than clipped and then showing in full on release.
+        // With the active layer hidden, it previews above the nearest layer under it that shows (see `draftPlace`).
+        let renderIDs = document.renderLayers.map(\.id)
+        let place = draftPlace(document)
+        let anchor: UUID? = if case .above(let id) = place { id } else { nil }
+        let stackTop: (base: UUID, top: UUID)? = {
+            guard let anchor, let layer = byID[anchor], let base = layer.maskSourceID,
+                  let index = renderIDs.firstIndex(of: anchor) else { return nil }
+            let next = renderIDs.indices.contains(index + 1) ? byID[renderIDs[index + 1]] : nil
+            return next?.maskSourceID == base && next?.parentID == layer.parentID ? nil : (base, anchor)
+        }()
         func drawOwnWithDraft(_ id: UUID, _ context: CGContext) {
             drawOwn(id, context)
-            guard id == session.activeLayerID else { return }
+            guard id == anchor, stackTop?.top != id else { return }
             drawShapeDraft(scale: scale, center: center, in: context)
             drawNewText(context)
         }
@@ -1228,6 +1345,10 @@ final class CanvasView: NSView {
                 FolderMaskClip(image: image, transform: layer.transform).apply(scale: scale, center: center(layer.transform.center), in: ctx)
             }
         }
+        if place == .bottom {
+            drawShapeDraft(scale: scale, center: center, in: context)
+            drawNewText(context)
+        }
         live.prepareStacks(document.renderLayers.map(\.id), parent: { byID[$0]?.parentID }, blend: { byID[$0].map { session.displayedBlendMode(for: $0) } ?? .normal })
         FolderMaskClip.draw(document.renderLayers.map(\.id), parent: { byID[$0]?.parentID }, clip: { id in
             guard let folder = byID[id], let mask = folder.mask, mask.isEnabled else { return nil }
@@ -1239,7 +1360,13 @@ final class CanvasView: NSView {
             let clip = FolderMaskClip(image: displayImage(mask.asset.image, width: transform.size.width * scale, in: context), transform: transform)
             let origin = center(transform.center)
             return { clip.apply(scale: scale, center: origin, in: $0) }
-        }, in: context) { live.drawComposite($0, in: context) }
+        }, in: context) { id in
+            live.drawComposite(id, in: context)
+            if let stackTop, id == stackTop.base {
+                drawShapeDraft(scale: scale, center: center, in: context)
+                drawNewText(context)
+            }
+        }
         drawNewText(context)
     }
 
@@ -1285,17 +1412,20 @@ final class CanvasView: NSView {
         let rect = CGRect(x: middle.x - draft.rect.width * scale / 2, y: middle.y - draft.rect.height * scale / 2,
                           width: draft.rect.width * scale, height: draft.rect.height * scale)
         context.saveGState()
-        context.setFillColor(session.foregroundColor.nsColor.cgColor)
+        context.setFillColor(draft.fill.nsColor.cgColor)
         if draft.kind == .line {
             guard let ends = session.shapeLineEnds else { context.restoreGState(); return }
-            let thickness = max(1, CGFloat(session.shapeLineWidth) * scale)
-            context.setStrokeColor(session.foregroundColor.nsColor.cgColor)
+            let thickness = max(1, draft.lineWidth * scale)
+            context.setStrokeColor(draft.fill.nsColor.cgColor)
             // Exactly the two points being dragged between, so the start never shifts.
             context.strokeShapeLine(from: center(ends.start), to: center(ends.end), width: thickness,
                                     style: draft.lineStyle, cap: draft.lineCap)
         } else {
-            context.addPath(draft.kind.path(in: rect, cornerRadius: draft.cornerRadius * scale, smoothing: draft.smoothing))
-            context.fillPath()
+            // The same inside stroke the finished shape gets, so it shows while the box is still being dragged rather
+            // than only once the mouse is released.
+            let path = draft.kind.path(in: rect, cornerRadius: draft.cornerRadius * scale, smoothing: draft.smoothing)
+            EditorSession.fillShape(path, color: draft.fill.nsColor.cgColor, stroke: draft.strokeColor.nsColor.cgColor,
+                                    strokeWidth: min(draft.strokeWidth * scale, min(rect.width, rect.height) / 2), in: context)
         }
         context.restoreGState()
     }
@@ -1485,6 +1615,7 @@ final class CanvasView: NSView {
     /// Puts the current tool's cursor back after picking, the way the cursor rects would on entering the canvas.
     private func restoreToolCursor() {
         if session.hueTargeting { NSCursor.resizeLeftRight.set() }
+        else if placingOnCanvas, !spaceHeld { NSCursor.crosshair.set() }
         else if session.tool.isSelectionTool, !spaceHeld { lassoCursor.set() }
         else if session.tool == .cloneStamp, session.cloneSource != nil, !optionHeld, !spaceHeld { Self.hiddenCursor.set() }
         else { toolCursor.set() }
@@ -1514,6 +1645,7 @@ final class CanvasView: NSView {
             return
         }
         if session.hueTargeting { addCursorRect(bounds, cursor: .resizeLeftRight); return }
+        if placingOnCanvas, !spaceHeld { addCursorRect(bounds, cursor: .crosshair); return }
         if session.tool.isSelectionTool, !spaceHeld { addCursorRect(bounds, cursor: lassoCursor); return }
         // Clone Stamp with a source: the brush circle, its preview and the source crosshair stand in
         // for the cursor. Holding Option to pick a new source brings the crosshair back.
@@ -1548,7 +1680,7 @@ final class CanvasView: NSView {
         hoverTrackingArea = area
     }
     private func updateBrushCursor() {
-        let shows = session.tool.isBrushTool && !spaceHeld && !picking && middlePanPoint == nil && middleZoom == nil
+        let shows = session.tool.isBrushTool && !spaceHeld && !picking && !placingOnCanvas && middlePanPoint == nil && middleZoom == nil
         let diameter = session.brushStroke?.settings.diameter ?? session.brushSettings.diameter
         // Clone Stamp also marks where it is copying from and, between strokes, previews inside
         // the circle what a click would stamp there.
@@ -1695,6 +1827,7 @@ final class CanvasView: NSView {
         guard session.document != nil else { return }
         if spaceHeld, dragCursor == nil { NSCursor.openHand.set() }
         else if picking { pickCursor.set() }
+        else if placingOnCanvas { NSCursor.crosshair.set() }
         else if session.tool.isSelectionTool, !spaceHeld { lassoCursor.set() }
         // Cursor-update events carry no modifier flags (AppKit sends one after every key change), so read
         // the keys as they are now; the event's flags would undo Option's duplicate cursor straight away.
@@ -1703,6 +1836,7 @@ final class CanvasView: NSView {
     }
     private func updateTransformCursor(at point: CGPoint, flags: NSEvent.ModifierFlags = NSEvent.modifierFlags) {
         guard session.document != nil else { return }
+        if placingOnCanvas, !spaceHeld { NSCursor.crosshair.set(); return }
         transformCursor(at: point, flags: flags).set()
     }
 
@@ -1719,7 +1853,7 @@ final class CanvasView: NSView {
                 // Distorting (Cmd held, or already distorted) moves corners freely: the white arrow says so.
                 let distorting = session.transformEdit?.corners != nil || flags.contains(.command)
                 return distorting ? Self.distortCursor : geometry.resizeCursor(for: index)
-            case .rotate: return Self.rotationCursor
+            case .rotate: return Self.rotationCursor(angle: geometry.rotationAngle(at: point))
             case .move: return duplicate ? Self.duplicateCursor : Self.moveCursor
             case .distort: return Self.distortCursor
             }
@@ -2053,25 +2187,8 @@ final class CanvasView: NSView {
         brushPointer = point
         updateBrushCursor()
         if session.brushStroke != nil || session.warpStroke != nil, !session.isProjectBusy, let document = session.document {
-            var pixel = session.viewport.documentPoint(from: point, documentSize: document.size)
-            // Shift keeps the stroke straight, horizontal or vertical, from wherever it was pressed; letting go carries
-            // on freehand. The axis is settled by the first few pixels of movement, so it doesn't flip mid-line.
-            if event.modifierFlags.contains(.shift) {
-                let anchor = brushAxisAnchor ?? brushLastPixel ?? pixel
-                if brushAxisAnchor == nil { brushAxisAnchor = anchor; brushAxisHorizontal = nil }
-                if brushAxisHorizontal == nil, hypot(pixel.x - anchor.x, pixel.y - anchor.y) >= 3 {
-                    brushAxisHorizontal = abs(pixel.x - anchor.x) >= abs(pixel.y - anchor.y)
-                }
-                if let horizontal = brushAxisHorizontal {
-                    pixel = horizontal ? CGPoint(x: pixel.x, y: anchor.y) : CGPoint(x: anchor.x, y: pixel.y)
-                } else {
-                    pixel = anchor
-                }
-            } else {
-                brushAxisAnchor = nil
-                brushAxisHorizontal = nil
-            }
-            brushLastPixel = pixel
+            let pixel = brushPixel(session.viewport.documentPoint(from: point, documentSize: document.size),
+                                   shift: event.modifierFlags.contains(.shift))
             session.continueBrush(at: pixel, pressure: Self.penPressure(event))
             synchronizeDisplay()
             return
@@ -2124,6 +2241,11 @@ final class CanvasView: NSView {
                 else { session.distanceLines = [] }
                 if case .resize = drag.mode {
                     session.resizeSize = ("\(Int(abs(draft.size.width).rounded())) × \(Int(abs(draft.size.height).rounded())) px", pixel)
+                }
+                // The angle beside the pointer as it turns, as the size is beside it as it scales: −180° to 180°.
+                if case .rotate = drag.mode {
+                    let degrees = Int(draft.rotation.rounded())
+                    session.resizeSize = ("\(((degrees + 180) % 360 + 360) % 360 - 180)°", pixel)
                 }
                 session.previewTransform(draft)
             }
@@ -2185,6 +2307,34 @@ final class CanvasView: NSView {
         if session.tool.isBrushTool { updateBrushCursor() }
         window?.invalidateCursorRects(for: self)
     }
+    /// Where the brush goes for a pointer at `pixel`. Shift keeps the stroke straight, horizontal or vertical, from
+    /// wherever it was pressed; letting go carries on freehand. The axis is settled by the first few pixels of
+    /// movement, so it doesn't flip mid-line.
+    private func brushPixel(_ pixel: CGPoint, shift: Bool) -> CGPoint {
+        var pixel = pixel
+        if shift {
+            let anchor = brushAxisAnchor ?? brushLastPixel ?? pixel
+            if brushAxisAnchor == nil { brushAxisAnchor = anchor; brushAxisHorizontal = nil }
+            if brushAxisHorizontal == nil { brushAxisHorizontal = Self.brushAxis(from: anchor, to: pixel) }
+            pixel = Self.brushAxisLocked(pixel, anchor: anchor, horizontal: brushAxisHorizontal)
+        } else {
+            brushAxisAnchor = nil
+            brushAxisHorizontal = nil
+        }
+        brushLastPixel = pixel
+        return pixel
+    }
+    /// Which way a Shift stroke from `anchor` runs once the pointer at `pixel` has gone far enough to tell: across
+    /// (true) or down (false), or nil while it's within 3 pixels.
+    static func brushAxis(from anchor: CGPoint, to pixel: CGPoint) -> Bool? {
+        guard hypot(pixel.x - anchor.x, pixel.y - anchor.y) >= 3 else { return nil }
+        return abs(pixel.x - anchor.x) >= abs(pixel.y - anchor.y)
+    }
+    /// `pixel` kept on the Shift line through `anchor`: on its row or column, or the anchor itself while the axis is unsettled.
+    static func brushAxisLocked(_ pixel: CGPoint, anchor: CGPoint, horizontal: Bool?) -> CGPoint {
+        guard let horizontal else { return anchor }
+        return horizontal ? CGPoint(x: pixel.x, y: anchor.y) : CGPoint(x: anchor.x, y: pixel.y)
+    }
     override func mouseUp(with event: NSEvent) {
         if rgbSplitDrag || volumetricDrag {
             rgbSplitDrag = false
@@ -2228,8 +2378,11 @@ final class CanvasView: NSView {
             return
         }
         if session.brushStroke != nil || session.warpStroke != nil, !session.isProjectBusy {
+            // The last point is kept on the Shift line too, or letting go would draw a stray segment out to the pointer.
             if let document = session.document {
-                session.continueBrush(at: session.viewport.documentPoint(from: convert(event.locationInWindow, from: nil), documentSize: document.size))
+                session.continueBrush(at: brushPixel(session.viewport.documentPoint(from: convert(event.locationInWindow, from: nil),
+                                                                                    documentSize: document.size),
+                                                     shift: event.modifierFlags.contains(.shift)))
             }
             session.finishBrushImmediately()
             synchronizeDisplay()
@@ -2292,7 +2445,8 @@ final class CanvasView: NSView {
         guard transformDrag == nil, cropDrag == nil, !guideDragging, session.brushStroke == nil, session.warpStroke == nil else { return }
         guard session.document != nil else { return }
         if event.modifierFlags.contains(.command) || event.modifierFlags.contains(.option) {
-            session.zoom(to: session.viewport.zoom * exp(-event.scrollingDeltaY * 0.015),
+            session.zoom(to: session.viewport.zoom * Self.wheelZoomFactor(deltaY: event.scrollingDeltaY,
+                                                                         inverted: event.isDirectionInvertedFromDevice),
                          anchor: convert(event.locationInWindow, from: nil))
         } else {
             let multiplier: CGFloat = event.hasPreciseScrollingDeltas ? 1 : 12
@@ -2300,6 +2454,13 @@ final class CanvasView: NSView {
                                                   height: event.scrollingDeltaY * multiplier))
             redrawRulers()
         }
+    }
+    /// How much an Option- or Command-scroll zooms: in as the wheel turns away from you, out as it turns toward you, as in
+    /// Photoshop and every other editor, whichever way macOS's natural scrolling is set. That setting flips the deltas,
+    /// so they're turned back to the way the wheel or fingers actually moved; read as they came, the zoom went backwards
+    /// for anyone with natural scrolling off.
+    static func wheelZoomFactor(deltaY: CGFloat, inverted: Bool) -> CGFloat {
+        exp((inverted ? -deltaY : deltaY) * 0.015)
     }
     override func magnify(with event: NSEvent) {
         guard transformDrag == nil, cropDrag == nil, !guideDragging, session.brushStroke == nil, session.warpStroke == nil else { return }
@@ -2375,10 +2536,13 @@ final class CanvasView: NSView {
             session.nudgeSelection(dx: event.keyCode == 123 ? -step : event.keyCode == 124 ? step : 0,
                                    dy: event.keyCode == 126 ? -step : event.keyCode == 125 ? step : 0)
         } else if session.tool == .move, [123, 124, 125, 126].contains(event.keyCode),
-                  event.modifierFlags.intersection([.command, .control, .option]).isEmpty {
+                  event.modifierFlags.intersection([.command, .control]).isEmpty {
+            // Shift for 10 px; Option moves a copy, leaving the layer where it was.
             let step: CGFloat = event.modifierFlags.contains(.shift) ? 10 : 1
-            session.nudgeLayer(dx: event.keyCode == 123 ? -step : event.keyCode == 124 ? step : 0,
-                               dy: event.keyCode == 126 ? -step : event.keyCode == 125 ? step : 0)
+            let dx: CGFloat = event.keyCode == 123 ? -step : event.keyCode == 124 ? step : 0
+            let dy: CGFloat = event.keyCode == 126 ? -step : event.keyCode == 125 ? step : 0
+            if event.modifierFlags.contains(.option) { session.duplicateAndNudgeLayer(dx: dx, dy: dy) }
+            else { session.nudgeLayer(dx: dx, dy: dy) }
         } else if (event.keyCode == 51 || event.keyCode == 117),
            event.modifierFlags.intersection([.command, .control, .option]).isEmpty {
             session.deleteKeyPressed()
@@ -2766,7 +2930,7 @@ final class CanvasView: NSView {
         transformDrag = TransformDrag(original: transform, start: pixel, mode: mode, originalCorners: session.transformEdit?.corners)
         switch mode {
         case .resize(let index): dragCursor = transformOverlay.geometry?.resizeCursor(for: index) ?? .arrow
-        case .rotate: dragCursor = Self.rotationCursor
+        case .rotate: dragCursor = transformOverlay.geometry.map { Self.rotationCursor(angle: $0.rotationAngle(at: point)) } ?? .arrow
         case .move: dragCursor = duplicatesTransformOnDrag ? Self.duplicateCursor : Self.moveCursor
         case .distort: dragCursor = Self.distortCursor
         }
@@ -2872,10 +3036,47 @@ extension CanvasView {
         return gpuFrame(document, renderer: renderer, size: size)
     }
 
+    /// Where a shape being dragged out or new text previews among the layers.
+    private enum DraftPlace: Equatable {
+        /// Just above this layer.
+        case above(UUID)
+        /// Under every layer.
+        case bottom
+        /// Nowhere among the layers: its layer will be in a hidden folder.
+        case hidden
+    }
+
+    /// Just above the active layer — or, when that isn't drawn (hidden), above the nearest layer under it that is, since
+    /// that's where the new layer will show. With a folder selected, above its topmost contents, where the new layer
+    /// goes. With no active layer, it goes on top.
+    private func draftPlace(_ document: CanvasDocument) -> DraftPlace {
+        let hierarchy = document.hierarchy
+        guard let active = session.activeLayer, var index = hierarchy.order.firstIndex(of: active.id) else {
+            return hierarchy.drawn.last.map(DraftPlace.above) ?? .bottom
+        }
+        if let parent = active.isGroup ? active.id : active.parentID, !hierarchy.visible.contains(parent) { return .hidden }
+        if active.isGroup {
+            // The folder's contents follow it in the order; the new layer goes after the last of them.
+            let parents = Dictionary(uniqueKeysWithValues: document.layers.map { ($0.id, $0.parentID) })
+            func isInside(_ id: UUID) -> Bool {
+                var parent = parents[id] ?? nil, steps = 0
+                while let current = parent, steps < 64 {
+                    if current == active.id { return true }
+                    parent = parents[current] ?? nil
+                    steps += 1
+                }
+                return false
+            }
+            while hierarchy.order.indices.contains(index + 1), isInside(hierarchy.order[index + 1]) { index += 1 }
+        }
+        let drawn = Set(hierarchy.drawn)
+        return hierarchy.order[...index].last(where: drawn.contains).map(DraftPlace.above) ?? .bottom
+    }
+
     /// The shape being dragged out, drawn by `drawShapeDraft` into a bitmap just big enough for it, in frame pixels.
     private func shapeDraftImage(placement: GPUPlacement) -> CIImage? {
         guard let draft = session.shapeDraft, let renderer = GPUCanvasRenderer.shared else { return nil }
-        let reach = CGFloat(session.shapeLineWidth) * placement.scale + 4
+        let reach = (draft.kind == .line ? draft.lineWidth * placement.scale : 0) + 4
         let box = draft.rect.applying(placement.mapping).insetBy(dx: -reach, dy: -reach).integral
         guard box.width >= 1, box.height >= 1, box.width * box.height <= DocumentLimits.maxSurfaceExtent,
               let context = try? BrushRaster.context(width: Int(box.width), height: Int(box.height), mask: false) else { return nil }
@@ -2902,14 +3103,16 @@ extension CanvasView {
         var frame = gray(surround).cropped(to: full)
         guard rect.intersects(full) else { return frame }
         // The document's shadow, then its checkerboard: 10-point squares from its top-left corner.
-        let shadow = CIImage(color: CIColor(red: 0, green: 0, blue: 0, alpha: 0.35)).cropped(to: rect)
+        let shadow = gray(0, alpha: canvasShadowOpacity).cropped(to: rect)
             .transformed(by: CGAffineTransform(translationX: 0, y: 3 * device)).applyingGaussianBlur(sigma: 7 * device)
         frame = shadow.composited(over: frame)
         let tile = 10 * device
-        let squares = gray(0.35).cropped(to: CGRect(x: 0, y: 0, width: tile, height: tile))
-            .composited(over: gray(0.30).cropped(to: CGRect(x: tile, y: 0, width: tile, height: tile)))
-            .composited(over: gray(0.30).cropped(to: CGRect(x: 0, y: tile, width: tile, height: tile)))
-            .composited(over: gray(0.35).cropped(to: CGRect(x: tile, y: tile, width: tile, height: tile)))
+        let base = gray(checkerboardTones.base)
+        let alternate = gray(checkerboardTones.alternate)
+        let squares = alternate.cropped(to: CGRect(x: 0, y: 0, width: tile, height: tile))
+            .composited(over: base.cropped(to: CGRect(x: tile, y: 0, width: tile, height: tile)))
+            .composited(over: base.cropped(to: CGRect(x: 0, y: tile, width: tile, height: tile)))
+            .composited(over: alternate.cropped(to: CGRect(x: tile, y: tile, width: tile, height: tile)))
         let offset = NSAffineTransform()
         offset.translateX(by: rect.minX, yBy: rect.minY)
         let checkerboard = squares.applyingFilter("CIAffineTile", parameters: [kCIInputTransformKey: offset]).cropped(to: rect)
@@ -3090,6 +3293,9 @@ extension CanvasView {
                 if let raster = asset?.raster { pixels = placement.place(raster, transform: transform) }
                 else { pixels = asset.flatMap { placement.place($0.image, transform: transform) } }
                 guard var image = pixels else { return nil }
+                // A gradient fills the tiles the preview is made from only when something reads them: unfilled, it
+                // showed nothing until Return.
+                if let edit = session.gradientEdit, edit.raster === stroke { try? edit.applyFill() }
                 if let preview = stroke.placedMaskPreview(placement: stroke.paintTransform) {
                     guard let mask = placement.place(transient: preview, transform: transform, mask: true) else { return nil }
                     image = GPUBlend.masked(image, by: mask)
@@ -3215,7 +3421,7 @@ extension CanvasView {
                 }
                 return GPUBlend.faded(above.composited(over: below), opacity)
             }
-            let displayedLayer = session.displayedLayer(for: layer)
+            let displayedLayer = session.displayedLayer(for: layer, onCanvas: true)
             let displayedAsset = displayedLayer.asset
             let displayedMask = displayedLayer.mask
             guard displayedAsset != nil || session.filterEdit?.previewImage(for: layer.id) != nil else {
@@ -3266,9 +3472,11 @@ extension CanvasView {
                     height: displayedAsset?.image.height ?? Int(transform.size.height.rounded()),
                     limit: session.transformEdit != nil ? min(2048, steady) : steady)
             }()
+            // While a color adjustment or filter previews, the effects are made from what it shows.
+            let colorPreview = session.colorPreviewLayer(for: displayedLayer, transform: transform)
             if displayedAsset != nil,
-               let effects = session.effectsPreviews.preview(for: displayedLayer, mask: mask, transform: transform,
-                    maskPlacement: session.displayedMaskPlacement(for: layer), completion: { [weak self] in
+               let effects = session.effectsPreviews.preview(for: colorPreview ?? displayedLayer, mask: mask, transform: transform,
+                    maskPlacement: session.displayedMaskPlacement(for: layer), followsPreview: colorPreview != nil, completion: { [weak self] in
                         self?.needsDisplay = true
                     }) {
                 let grown = effects.placement ?? LayerEffectsRenderer.placed(transform, image: effects.image, inset: effects.inset)
@@ -3386,11 +3594,11 @@ extension CanvasView {
             return image.applyingFilter("CIBlendWithAlphaMask", parameters: [kCIInputBackgroundImageKey: CIImage.empty(),
                                                                              kCIInputMaskImageKey: coverage])
         }
-        // A shape being dragged out and new text go where their layers will: just above the active layer, or new text on
-        // top when that isn't drawn (see `drawLayers`).
+        // A shape being dragged out and new text go where their layers will (see `draftPlace`), or new text on top when
+        // that is nowhere.
         var drewNewText = false
-        func drafts(after id: UUID, over image: CIImage) -> CIImage {
-            guard id == session.activeLayerID else { return image }
+        let place = draftPlace(document)
+        func drafts(over image: CIImage) -> CIImage {
             var result = image
             if let shape = shapeDraftImage(placement: placement) {
                 result = shape.composited(over: result)
@@ -3403,6 +3611,9 @@ extension CanvasView {
             }
             return result
         }
+        func drafts(after id: UUID, over image: CIImage) -> CIImage {
+            place == .above(id) ? drafts(over: image) : image
+        }
         // An adjustment layer as it's drawn: its settings, its own mask, opacity and blend mode.
         func adjustmentPrint(_ layer: ImageLayer, _ adjustment: LayerAdjustment) -> String {
             if liveMaskEdit(for: layer.id) != nil { return transient() }
@@ -3413,7 +3624,7 @@ extension CanvasView {
         prints.append("frame \(placement.mapping) \(placement.scale) \(hasHDR) \(document.size)")
         var cached = Set<UUID>()
         defer { if cachesAdjustments { adjustmentCache = adjustmentCache.filter { cached.contains($0.key) } } }
-        var result = CIImage.empty()
+        var result = place == .bottom ? drafts(over: CIImage.empty()) : CIImage.empty()
         for id in ids where !stacked.contains(id) {
             guard let layer = byID[id] else { continue }
             let mode = session.displayedBlendMode(for: layer)
@@ -3471,11 +3682,13 @@ extension CanvasView {
                         prints.append("layer \(childID) \(session.displayedBlendMode(for: child))")
                         group = GPUBlend.blend(image, over: group, mode: session.displayedBlendMode(for: child))
                     } else if unsupported { return nil }
-                    group = drafts(after: childID, over: group)
+                    // Over the top of the stack, the new layer won't be clipped: it goes over the stack, below.
+                    if childID != children.last { group = drafts(after: childID, over: group) }
                 }
                 let stack = group.applyingFilter("CIBlendWithAlphaMask", parameters: [kCIInputBackgroundImageKey: CIImage.empty(),
                                                                                        kCIInputMaskImageKey: base])
                 result = GPUBlend.blend(clippedByFolders(id, stack), over: result, mode: mode)
+                if let top = children.last { result = drafts(after: top, over: result) }
                 continue
             }
             // A layer masked by another's coverage, outside a clipping stack.

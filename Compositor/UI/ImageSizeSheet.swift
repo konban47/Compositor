@@ -66,6 +66,13 @@ struct ImageSizeSheet: View {
         (unit != "Inches" && unit != "Centimeters") || (resolution.isFinite && resolution > 0)
     }
 
+    /// Up or Down in a side's field, kept within what dragging its label reaches.
+    private func stepDimension(isWidth: Bool, to value: Double) {
+        guard canScrubDimensions else { return }
+        let range = scrubRange(isWidth: isWidth)
+        dimension(isWidth: isWidth).wrappedValue = min(range.upperBound, max(range.lowerBound, value))
+    }
+
     private func scrubRange(isWidth: Bool) -> ClosedRange<Double> {
         guard canScrubDimensions else { return 0...0 }
         let pixels = isWidth ? width : height
@@ -107,10 +114,10 @@ struct ImageSizeSheet: View {
         }
     }
 
-    var body: some View { sheet.roundedControls() }
+    var body: some View { sheet.roundedControls().panelSurface().toggleStyle(.checkbox) }
     @ViewBuilder private var sheet: some View {
         VStack(alignment: .leading, spacing: 18) {
-            Text("Image Size").font(.title2.bold())
+            Text("Image Size").font(.title2.bold()).modifier(PanelTitleColor())
             Text("Current: \(document.width) × \(document.height) pixels").foregroundStyle(.secondary)
             Picker("Units", selection: $unit) {
                 ForEach(units.filter { resample || ($0 != "Pixels" && $0 != "Percent") }, id: \.self) { Text($0) }
@@ -121,6 +128,7 @@ struct ImageSizeSheet: View {
                                 value: dimension(isWidth: true), range: scrubRange(isWidth: true), step: 1)
                     .disabled(!canScrubDimensions)
                 TextField("Width", value: dimension(isWidth: true), format: .number.precision(.fractionLength(0...3)))
+                    .arrowSteps(value: { dimension(isWidth: true).wrappedValue }, change: { stepDimension(isWidth: true, to: $0) })
             }
             HStack {
                 Text("Height").frame(width: 75, alignment: .leading)
@@ -128,11 +136,13 @@ struct ImageSizeSheet: View {
                                 value: dimension(isWidth: false), range: scrubRange(isWidth: false), step: 1)
                     .disabled(!canScrubDimensions)
                 TextField("Height", value: dimension(isWidth: false), format: .number.precision(.fractionLength(0...3)))
+                    .arrowSteps(value: { dimension(isWidth: false).wrappedValue }, change: { stepDimension(isWidth: false, to: $0) })
             }
             Toggle("Lock aspect ratio", isOn: $locked).disabled(!resample)
             HStack {
                 Text("Resolution").scrubbable(sensitivity: 1, value: $resolution, range: 1...9600, step: 1)
                 TextField("Resolution", value: $resolution, format: .number.precision(.fractionLength(0...3)))
+                    .arrowSteps(value: { resolution }, change: { resolution = min(9600, max(1, $0)) })
                     .onChange(of: resolution) { _, new in
                         guard new.isFinite, new > 0 else { return }
                         if resample, unit == "Inches" || unit == "Centimeters" {
@@ -170,7 +180,8 @@ struct ImageSizeSheet: View {
                     guard valid else { return }
                     finish(ImageSizeOptions(width: Int(width.rounded()), height: Int(height.rounded()),
                         resolution: resolution, sampling: sampling))
-                }.configuredNativeShortcut(.return).disabled(!valid)
+                }.configuredNativeShortcut(.return)
+                    .disabled(!valid)
             }
         }.textFieldStyle(.roundedBorder).padding(24).frame(width: 430)
     }
