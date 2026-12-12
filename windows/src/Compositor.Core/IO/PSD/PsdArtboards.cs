@@ -48,7 +48,7 @@ public static class PsdArtboards
         {
             var box = board.Artboard!.Value;
             if (box.Width < 1 || box.Height < 1 || box.Width > DocumentLimits.MaxSide || box.Height > DocumentLimits.MaxSide || (long)box.Width * box.Height > DocumentLimits.MaxSurfacePixels) throw PsdFailure.TooLarge;
-            var document = new PsdDocument { Width = box.Width, Height = box.Height, Resolution = source.Resolution, CmykProfile = source.CmykProfile };
+            var document = new PsdDocument { Width = box.Width, Height = box.Height, Resolution = source.Resolution, Depth = source.Depth, CmykProfile = source.CmykProfile };
             PsdRect Shift(PsdRect r) => new(r.Left - box.Left, r.Top - box.Top, r.Right - box.Left, r.Bottom - box.Top);
             foreach (var original in source.Layers.Where(l => Board(l) == board.Id))
             {

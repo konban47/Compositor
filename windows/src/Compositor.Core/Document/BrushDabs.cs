@@ -21,6 +21,9 @@ public static class BrushDabs
     {
         if (points.Count == 0) yield break;
         var o = brush.Painting ?? new(); var seed = brush.Seed; var index = 0; double distance = 0, next = 0;
+        double total = 0;
+        if (o.Family is PaintTipFamily.Pen or PaintTipFamily.Graphite)
+            for (var i = 1; i < points.Count; i++) total += SKPoint.Distance(points[i - 1], points[i]);
         var initial = points.Count > 1 ? Math.Atan2(points[1].Y - points[0].Y, points[1].X - points[0].X) * 180 / Math.PI : 0;
         PenSample Sample(int i) { var p = o.Samples is { } ps && i < ps.Count ? ps[i] : new PenSample(brush.Pressures is { } pressure && i < pressure.Count ? pressure[i] : 1); p = new PenSample(float.IsFinite(p.Pressure) ? Math.Clamp(p.Pressure, 0, 1) : 1, float.IsFinite(p.TiltX) ? Math.Clamp(p.TiltX, -90, 90) : 0, float.IsFinite(p.TiltY) ? Math.Clamp(p.TiltY, -90, 90) : 0, float.IsFinite(p.Rotation) ? p.Rotation % 360 : 0, float.IsFinite(p.Wheel) ? Math.Clamp(p.Wheel, 0, 1) : 1); return new PenSample((float)Math.Clamp(o.PoseEnabled && o.OverridePressure ? o.Pressure : p.Pressure, 0, 1), (float)(o.PoseEnabled && o.OverrideTiltX ? o.TiltX : p.TiltX), (float)(o.PoseEnabled && o.OverrideTiltY ? o.TiltY : p.TiltY), (float)(o.PoseEnabled && o.OverrideRotation ? o.Rotation : p.Rotation), p.Wheel); }
         for (var segment = 0; segment < points.Count; segment++)
@@ -38,12 +41,28 @@ public static class BrushDabs
                 double shape = o.ShapeEnabled ? Math.Max(o.MinimumDiameter, C(o.SizeControl) * J(o.SizeJitter, 1)) : 1;
                 if (brush.PressureSize) shape *= p.Pressure;
                 if (o.ShapeEnabled && o.SizeControl == BrushControl.PenTilt) shape *= o.TiltScale;
+                if (o.Family == PaintTipFamily.Pen)
+                {
+                    // A mouse has no pressure signal. Taper by arc length, independent of event density.
+                    if (total > 2)
+                    {
+                        var taper = Math.Min(total * .4, Math.Max(4, brush.Diameter * 2.5));
+                        var edge = Math.Min(distance + next, total - distance - next);
+                        shape *= .12 + .88 * Math.Sqrt(Math.Clamp(edge / taper, 0, 1));
+                    }
+                    if (!brush.PressureSize) shape *= .2 + .8 * p.Pressure;
+                }
                 var diameter = Math.Max(1, brush.Diameter * shape);
                 var tipAngle = brush.Angle + (o.ShapeEnabled ? (Random(seed, index, 2) * 2 - 1) * o.AngleJitter * 180 + (o.AngleControl == BrushControl.Off ? 0 : C(o.AngleControl) * 360) : 0);
                 var roundness = brush.Roundness * (o.ShapeEnabled ? Math.Max(o.MinimumRoundness, C(o.RoundnessControl) * J(o.RoundnessJitter, 3)) : 1);
                 if (o.ShapeEnabled && o.Projection || o.PoseEnabled) { var tilt = Math.Sqrt(p.TiltX * p.TiltX + p.TiltY * p.TiltY); roundness *= Math.Max(.05, Math.Cos(Math.Min(89, tilt) * Math.PI / 180)); if (tilt > 0) tipAngle += Math.Atan2(p.TiltY, p.TiltX) * 180 / Math.PI; tipAngle += p.Rotation; }
                 var opacity = (brush.PressureOpacity ? p.Pressure : 1) * (o.TransferEnabled ? Math.Max(o.MinimumOpacity, C(o.OpacityControl) * J(o.OpacityJitter, 4)) : 1);
                 var flow = (brush.Mode == BrushMode.Mixer ? brush.MixerFlow : o.Pencil ? 1 : o.Flow) * (o.TransferEnabled ? Math.Max(o.MinimumFlow, C(o.FlowControl) * J(o.FlowJitter, 5)) : 1);
+                if (o.Family == PaintTipFamily.Graphite)
+                {
+                    flow *= .34 * (.25 + .75 * p.Pressure);
+                    if (total > 2) flow *= .45 + .55 * Math.Clamp((distance + next) / Math.Max(1, diameter), 0, 1);
+                }
                 var count = o.ScatterEnabled ? Math.Max(1, (int)Math.Round(o.Count * C(o.CountControl) * J(o.CountJitter, 6))) : 1;
                 var center = new SKPoint((float)(a.X + (b.X - a.X) * t), (float)(a.Y + (b.Y - a.Y) * t));
                 for (var n = 0; n < count; n++)
@@ -51,7 +70,7 @@ public static class BrushDabs
                     var amount = o.ScatterEnabled ? o.Scatter * diameter * C(o.ScatterControl) : 0;
                     var across = (Random(seed, index, 10 + n * 2) * 2 - 1) * amount; var along = o.ScatterBothAxes ? (Random(seed, index, 11 + n * 2) * 2 - 1) * amount : 0;
                     var radians = angle * Math.PI / 180; var at = center + new SKPoint((float)(along * Math.Cos(radians) - across * Math.Sin(radians)), (float)(along * Math.Sin(radians) + across * Math.Cos(radians)));
-                    if (o.Pencil) at = new SKPoint(MathF.Floor(at.X) + .5f, MathF.Floor(at.Y) + .5f);
+                    if (o.Pencil || !o.Antialias) at = new SKPoint(MathF.Floor(at.X) + .5f, MathF.Floor(at.Y) + .5f);
                     var color = Color(brush, o, o.ColorEachTip ? index : 0, C(o.ColorControl));
                     yield return new BrushDab(at, diameter / 2, tipAngle, Math.Clamp(roundness, .01, 1), opacity, flow, color, p.Pressure, index, o.FlipX ^ (o.ShapeEnabled && o.FlipXJitter && Random(seed, index, 7) > .5), o.FlipY ^ (o.ShapeEnabled && o.FlipYJitter && Random(seed, index, 8) > .5), distance + next, p, angle, initial);
                 }

@@ -253,9 +253,10 @@ public static partial class DocumentRenderer
                 {
                     while (end < siblings.Count && siblings[end].MaskSourceID == layer.ID) end++;
                 }
+                if (!layer.IsVisible && (end == index + 1 || layer.ID != _document.ClipCoverageOnly)) { index = end; continue; }
                 if (end > index + 1 && layer.Blending?.BlendClippedLayersAsGroup != false) DrawStack(siblings, index, end, target);
                 else if (end > index + 1) DrawIndependentStack(siblings, index, end, target);
-                else if (layer.IsVisible) DrawLayer(layer, target);
+                else DrawLayer(layer, target);
                 index = end;
             }
         }

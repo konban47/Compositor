@@ -124,6 +124,44 @@ public class LayerEditTests
     }
 
     [Fact]
+    public void DuplicateAndNudgeMakesAnIndependentClippingStack()
+    {
+        var bottom = Patch(SKColors.Blue, 0, 0, 8, 8, "Base");
+        var clip = Patch(SKColors.Red, 0, 0, 8, 8, "Clipped");
+        clip.MaskSourceID = bottom.ID;
+        using var doc = Doc(8, 8, bottom, clip);
+        var inserted = LayerPlacement.AddBlank(doc, bottom.ID);
+        Assert.Equal(inserted, doc.Layers[1].ID);
+        Assert.Equal(bottom.ID, doc.Layers[1].MaskSourceID);
+        var copies = LayerEdits.DuplicateSelection(doc, [bottom.ID, clip.ID], 10, -1);
+        Assert.Equal(6, doc.Layers.Count);
+        Assert.Null(doc.Layers[3].MaskSourceID);
+        Assert.Equal(copies[bottom.ID], doc.Layers[5].MaskSourceID);
+        Assert.Equal(10, doc.Layers[3].Transform.X);
+        Assert.Equal(-1, doc.Layers[5].Transform.Y);
+        Assert.Equal(0, bottom.Transform.X);
+        Assert.Equal(bottom.ID, clip.MaskSourceID);
+    }
+
+    [Fact]
+    public void HidingTheBaseHidesClippedPixelsAndTheChildEyeRestoresTheStack()
+    {
+        var bottom = Patch(SKColors.Blue, 0, 0, 8, 8, "Base");
+        var clip = Patch(SKColors.Red, 0, 0, 8, 8, "Clipped");
+        clip.MaskSourceID = bottom.ID;
+        using var doc = Doc(8, 8, bottom, clip);
+        Assert.True(LayerEdits.ToggleEye(doc, bottom));
+        Assert.False(LayerEdits.EyeVisible(doc, clip));
+        Assert.Empty(doc.EffectiveVisibleIDs());
+        using var hidden = DocumentRenderer.Render(doc);
+        Assert.Equal(0, hidden.GetPixel(4, 4).Alpha);
+        Assert.True(LayerEdits.ToggleEye(doc, clip));
+        Assert.True(bottom.IsVisible);
+        using var visible = DocumentRenderer.Render(doc);
+        Assert.Equal(SKColors.Red, visible.GetPixel(4, 4));
+    }
+
+    [Fact]
     public void DuplicatingPutsTheCopyJustAboveTheOriginal()
     {
         var a = Patch(SKColors.Blue, 0, 0, 8, 8, "A");

@@ -387,7 +387,7 @@ This extends the independent Windows format; it does not change upstream macOS f
 
 ## Windows extension version 36
 
-Windows **1.6.6.5 Preview** reads versions 1–36 and writes the lowest version required by document contents. Version 36 is required when a smart object layer carries smart filters, and earlier Windows builds reject it:
+Windows **1.9.3.0 Preview** reads versions 1–36 and writes the lowest version required by document contents. Version 36 is required when a smart object layer carries smart filters, and earlier Windows builds reject it:
 
 - A layer record with `smartObjectFile` may carry `smartFilters`: `enabled` (false shows the contents without any filter), `items` (at most 64 filters in the order they apply, the first applied first; the Layers panel lists them newest on top), `hasMask` (false after Delete Filter Mask), `maskEnabled` (false keeps the mask but does not use it) and `mask` (a base64 gray PNG at the size of the smart object's picture, white where the filters show; absent means all white).
 - Each filter carries `kind` (a Filter menu filter by name, such as `GaussianBlur` or `AddNoise`; `RimLight` and `VolumetricLight` are not allowed), `settings` (the filter's amounts by name, as the filter dialog keeps them, such as `blurRadius`), `enabled`, `mode` (one of the 27 layer blend modes, by name) and `opacity` (0–1), Photoshop's Edit Smart Filter Blending Options.

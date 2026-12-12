@@ -43,6 +43,9 @@ internal sealed class PsdRecord
     public bool IsGroup { get; set; }
     public bool IsVisible { get; set; } = true;
     public double Opacity { get; set; } = 1;
+    public double FillOpacity { get; set; } = 1;
+    public Format.LayerEffects? Effects { get; set; }
+    public List<string> EffectNotes { get; set; } = [];
     public string BlendKey { get; set; } = "norm";
     public bool Clipping { get; set; }
     public bool CroppedToCanvas { get; set; }
@@ -70,6 +73,7 @@ internal sealed class PsdRecord
 /// <summary>A parsed Photoshop file: its canvas, and its layers bottom to top with folders among them.</summary>
 internal sealed class PsdDocument
 {
+    public int Depth { get; init; } = 8;
     public byte[]? CmykProfile { get; init; }
     public int Width { get; init; }
     public int Height { get; init; }

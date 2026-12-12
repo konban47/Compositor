@@ -11,8 +11,8 @@ namespace Compositor.Desktop;
 /// </summary>
 internal sealed class GridSettingsDialog : DialogWindow
 {
-    private readonly TextBox _spacing;
-    private readonly TextBox _subdivisions;
+    private readonly ValueBox _spacing;
+    private readonly ValueBox _subdivisions;
     private LayoutGrid? _result;
 
     /// <summary>
@@ -33,9 +33,8 @@ internal sealed class GridSettingsDialog : DialogWindow
         SizeToContent = SizeToContent.Height;
         CanResize = false;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
-        _spacing = new TextBox
+        _spacing = new ValueBox(LayoutGrid.LeastSpacing, LayoutGrid.MostSpacing, start.Spacing)
         {
-            Text = start.Spacing.ToString(),
             Width = 100,
             Height = 24,
             FontSize = 11.5,
@@ -45,9 +44,8 @@ internal sealed class GridSettingsDialog : DialogWindow
             Foreground = Skin.LabelBrush,
             VerticalContentAlignment = VerticalAlignment.Center,
         };
-        _subdivisions = new TextBox
+        _subdivisions = new ValueBox(LayoutGrid.LeastSubdivisions, LayoutGrid.MostSubdivisions, start.Subdivisions)
         {
-            Text = start.Subdivisions.ToString(),
             Width = 100,
             Height = 24,
             FontSize = 11.5,
@@ -129,8 +127,8 @@ internal sealed class GridSettingsDialog : DialogWindow
 
     private void Accept()
     {
-        if (!int.TryParse(_spacing.Text, out var spacing) || !int.TryParse(_subdivisions.Text, out var subdivisions)) return;
-        _result = new LayoutGrid(spacing, subdivisions);
+        _spacing.Commit(); _subdivisions.Commit();
+        _result = new LayoutGrid((int)_spacing.Value, (int)_subdivisions.Value);
         Close();
     }
 

@@ -25,6 +25,25 @@ public class TrimAndExportTests
         return document;
     }
 
+    [Theory]
+    [InlineData(75, "VP8 ")]
+    [InlineData(100, "VP8L")]
+    public void WebPEncodesTheChosenQualityTransparencyAndMetadata(int quality, string chunk)
+    {
+        using var document = Document();
+        document.Metadata = new() { Copyright = "Compositor test" };
+        var options = new ExportOptions(ExportFormat.WebP, 20, 20, quality, Metadata: MetadataPolicy.Copyright);
+        using var result = ExportImage.Encode(document, options);
+        Assert.Equal("webp", options.Extension);
+        Assert.Equal("WEBP", System.Text.Encoding.ASCII.GetString(result.Bytes, 8, 4));
+        Assert.Contains(chunk, System.Text.Encoding.ASCII.GetString(result.Bytes));
+        Assert.Contains("Compositor test", System.Text.Encoding.UTF8.GetString(result.Bytes));
+        using var image = SKBitmap.Decode(result.Bytes);
+        Assert.Equal(0, image.GetPixel(0, 0).Alpha);
+        Assert.Equal(image.GetPixel(7, 9), result.Preview.GetPixel(7, 9));
+        if (quality == 100) Assert.Equal(new SKColor(220, 60, 40), image.GetPixel(7, 9));
+    }
+
     [Fact]
     public void TrimmingTakesTheTransparentBorderAway()
     {

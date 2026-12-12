@@ -127,13 +127,13 @@ internal static class PsdReader
         {
             throw PsdFailure.TooLarge;
         }
-        if (depth != 8 || mode is not (3 or 4)) throw PsdFailure.ColorMode;
+        if (depth is not (8 or 16) || mode is not (3 or 4) || mode == 4 && depth != 8) throw PsdFailure.ColorMode;
 
         cursor.Skip(cursor.U32());
         var resourcesLength = (long)cursor.U32();
         var resourcesEnd = cursor.Offset + resourcesLength;
         if (resourcesEnd > cursor.Length) throw PsdFailure.Truncated;
-        var resolution = 72.0; byte[]? cmykProfile = null;
+        var resolution = 72.0; var globalAngle = 120; byte[]? cmykProfile = null;
         while (cursor.Offset + 12 <= resourcesEnd)
         {
             if (cursor.Ascii(4) != "8BIM") break;
@@ -149,13 +149,14 @@ internal static class PsdReader
                 if (!double.IsFinite(resolution) || resolution < 1) resolution = 72;
                 resolution = Math.Min(9600, Math.Max(1, resolution));
             }
+            if (id == 1037 && length >= 4) globalAngle = Math.Clamp(cursor.I32(), -360, 360);
             if (id == 1039 && mode == 4 && length <= 4 * 1024 * 1024) { cursor.Offset = dataStart; var embedded = cursor.Bytes(checked((int)length)); if (CmykColor.IsProfile(embedded)) cmykProfile = embedded; }
             cursor.Offset = dataStart + length;
             if (length % 2 == 1) cursor.Skip(1);
         }
         cursor.Offset = resourcesEnd;
 
-        var document = new PsdDocument { Width = canvasWidth, Height = canvasHeight, Resolution = resolution, CmykProfile = mode == 4 ? cmykProfile ?? CmykColor.DefaultProfile : null };
+        var document = new PsdDocument { Depth = depth, Width = canvasWidth, Height = canvasHeight, Resolution = resolution, CmykProfile = mode == 4 ? cmykProfile ?? CmykColor.DefaultProfile : null };
         var layerSection = CheckedLength(isPsb ? cursor.U64() : cursor.U32());
         cursor.Need(layerSection);
         var layerSectionEnd = cursor.Offset + layerSection;
@@ -168,6 +169,24 @@ internal static class PsdReader
         }
 
         var layerInfoLength = CheckedLength(isPsb ? cursor.U64() : cursor.U32());
+        if (layerInfoLength > layerSectionEnd - cursor.Offset) throw PsdFailure.Truncated;
+        if (layerInfoLength == 0 && depth == 16 && cursor.Offset + 4 <= layerSectionEnd)
+        {
+            // Photoshop often places the 16-bit records in the global Lr16 block.
+            var maskSize = cursor.U32();
+            if (maskSize > layerSectionEnd - cursor.Offset) throw PsdFailure.Truncated;
+            cursor.Skip(maskSize);
+            while (cursor.Offset + 12 <= layerSectionEnd)
+            {
+                var signature = cursor.Ascii(4);
+                if (signature is not ("8BIM" or "8B64")) break;
+                var key = cursor.Ascii(4);
+                var size = signature == "8B64" || isPsb && PsbLargeKeys.Contains(key) ? CheckedLength(cursor.U64()) : cursor.U32();
+                if (size > layerSectionEnd - cursor.Offset) throw PsdFailure.Truncated;
+                if (key == "Lr16") { layerInfoLength = size; break; }
+                cursor.Skip(size + (4 - size % 4) % 4);
+            }
+        }
         if (layerInfoLength == 0)
         {
             // An empty layer info holds no records either: writers that keep the sub-section's own length
@@ -175,6 +194,7 @@ internal static class PsdReader
             cursor.Offset = layerSectionEnd;
             return Merged(ref cursor, document, channelCount, flattenedName, remainingPixels, isPsb);
         }
+        var layerInfoEnd = cursor.Offset + layerInfoLength;
         var count = Math.Abs((int)cursor.I16());
         if (count > 10_000) throw PsdFailure.TooLarge;
         var raw = new List<RawLayer>(count);
@@ -193,7 +213,10 @@ internal static class PsdReader
         var usedPixels = 0;
         foreach (var layer in raw)
         {
-            DecodeChannels(ref cursor, layer, remainingPixels - usedPixels, isPsb, document.CmykProfile);
+            DecodeChannels(ref cursor, layer, remainingPixels - usedPixels, isPsb, document.CmykProfile, depth);
+            if (cursor.Offset > layerInfoEnd) throw PsdFailure.Truncated;
+            if ((layer.Extra.TryGetValue("lfx2", out var fx) || layer.Extra.TryGetValue("lmfx", out fx)) && fx.Length <= 4_000_000)
+                layer.Effects = PsdEffects.Read(cursor.Block(fx.Offset, fx.Length), globalAngle, layer.EffectNotes);
             if (layer.Image is { } image) usedPixels += image.Width * image.Height;
         }
         cursor.Offset = layerSectionEnd;
@@ -216,6 +239,8 @@ internal static class PsdReader
         public int SourceTop, SourceLeft, SourceBottom, SourceRight;
         public byte Opacity = 255;
         public byte Fill = 255;
+        public LayerEffects? Effects;
+        public List<string> EffectNotes = [];
         public bool Clipping;
         public bool Hidden;
         public string BlendKey = "norm";
@@ -430,7 +455,7 @@ internal static class PsdReader
         }
     }
 
-    private static void DecodeChannels(ref PsdFileCursor cursor, RawLayer layer, int remainingPixels, bool isPsb, byte[]? cmykProfile)
+    private static void DecodeChannels(ref PsdFileCursor cursor, RawLayer layer, int remainingPixels, bool isPsb, byte[]? cmykProfile, int depth)
     {
         var planes = new Dictionary<int, byte[]>();
         var width = Width(layer);
@@ -455,9 +480,12 @@ internal static class PsdReader
                 var targetWidth = isMask ? maskWidth : width;
                 var targetHeight = isMask ? maskHeight : height;
                 if (targetWidth <= 0 || targetHeight <= 0) continue;
-                planes[id] = PsdChannelCoder.Decode(compression,
-                    isMask ? sourceMaskWidth : sourceWidth, isMask ? sourceMaskHeight : sourceHeight,
-                    cursor, start + length, isPsb, isMask ? layer.MaskCrop : layer.ImageCrop);
+                var crop = isMask ? layer.MaskCrop : layer.ImageCrop;
+                var samples = isMask ? sourceMaskWidth : sourceWidth;
+                var rows = isMask ? sourceMaskHeight : sourceHeight;
+                if (depth == 16 && crop is { } cut) crop = cut with { X = checked(cut.X * 2), Width = checked(cut.Width * 2) };
+                planes[id] = PsdChannelCoder.Decode(compression, checked(samples * (depth / 8)), rows,
+                    cursor, start + length, isPsb, crop, depth);
             }
             finally
             {
@@ -468,6 +496,8 @@ internal static class PsdReader
         if (layer.HasMask && maskWidth > 0 && maskHeight > 0
             && planes.TryGetValue(-2, out var gray) && gray.Length >= maskWidth * maskHeight)
         {
+            if (depth == 16)
+                for (var i = 0; i < maskWidth * maskHeight; i++) gray[i] = (byte)((gray[2 * i] * 256 + gray[2 * i + 1] + 128) / 257);
             layer.MaskImage = PsdChannelCoder.Gray(maskWidth, maskHeight, gray);
         }
         if (width <= 0 || height <= 0) return;
@@ -475,14 +505,14 @@ internal static class PsdReader
         planes.TryGetValue(1, out var green);
         planes.TryGetValue(2, out var blue);
         planes.TryGetValue(-1, out var alpha);
-        var needed = width * height;
+        var needed = checked(width * height * (depth / 8));
         if (red is { Length: var r } && r < needed || green is { Length: var g } && g < needed
             || blue is { Length: var b } && b < needed || alpha is { Length: var a } && a < needed)
         {
             throw PsdFailure.Truncated;
         }
         planes.TryGetValue(3, out var black);
-        layer.Image = cmykProfile is null ? PsdChannelCoder.Rgba(width, height, red, green, blue, alpha) : CmykColor.Decode(width, height, red, green, blue, black, alpha, cmykProfile);
+        layer.Image = depth == 16 ? PsdChannelCoder.Rgba16(width, height, red, green, blue, alpha) : cmykProfile is null ? PsdChannelCoder.Rgba(width, height, red, green, blue, alpha) : CmykColor.Decode(width, height, red, green, blue, black, alpha, cmykProfile);
     }
 
     private static List<PsdRecord> Assemble(List<RawLayer> raw, int canvasWidth, int canvasHeight)
@@ -530,12 +560,10 @@ internal static class PsdReader
                 VectorMask = layer.VectorMask is { } vector ? PsdVectorMask.Read(vector, canvasWidth, canvasHeight) : null,
             };
             if (layer.MaskFromRender && record.VectorMask is not null) { layer.MaskImage?.Dispose(); record.Mask = null; }
-            var hasEffects = record.Kind == PsdLayerKind.Effects;
-            // A fill that is not fully opaque is only kept apart from the opacity for effect layers, which
-            // Photoshop stores without their effect.
-            record.Opacity = hasEffects && layer.Fill != 255
-                ? layer.Opacity / 255.0
-                : layer.Opacity / 255.0 * (layer.Fill / 255.0);
+            record.Effects = layer.Effects;
+            record.EffectNotes = layer.EffectNotes;
+            record.Opacity = layer.Opacity / 255.0;
+            record.FillOpacity = layer.Fill / 255.0;
             result.Add(record);
         }
         // A group divider with no folder to close is damage.
@@ -576,11 +604,12 @@ internal static class PsdReader
         var baseChannels = document.CmykProfile is null ? 3 : 4;
         var planes = Math.Clamp(channelCount, baseChannels, baseChannels + 1); var compression = cursor.U16();
         var channels = new byte[planes][];
-        if (compression == 0) for (var i = 0; i < planes; i++) channels[i] = cursor.Bytes(checked(width * height));
+        var rowBytes = checked(width * (document.Depth / 8));
+        if (compression == 0) for (var i = 0; i < planes; i++) channels[i] = cursor.Bytes(checked(rowBytes * height));
         else if (compression == 1)
         {
             var counts = PsdChannelCoder.RowCounts(cursor, height * planes, isPsb);
-            for (var i = 0; i < planes; i++) channels[i] = PsdChannelCoder.PackRows(width, height, cursor, cursor.Length, counts, null, height * i);
+            for (var i = 0; i < planes; i++) channels[i] = PsdChannelCoder.PackRows(rowBytes, height, cursor, cursor.Length, counts, null, height * i);
         }
         else throw PsdFailure.Compression;
         var alpha = planes > baseChannels ? channels[baseChannels] : null;
@@ -588,7 +617,7 @@ internal static class PsdReader
         {
             Name = flattenedName.Length == 0 ? "Background" : flattenedName,
             Bounds = new PsdRect(0, 0, width, height),
-            Image = document.CmykProfile is null ? PsdChannelCoder.Rgba(width, height, channels[0], channels[1], channels[2], alpha) : CmykColor.Decode(width, height, channels[0], channels[1], channels[2], channels[3], alpha, document.CmykProfile),
+            Image = document.Depth == 16 ? PsdChannelCoder.Rgba16(width, height, channels[0], channels[1], channels[2], alpha) : document.CmykProfile is null ? PsdChannelCoder.Rgba(width, height, channels[0], channels[1], channels[2], alpha) : CmykColor.Decode(width, height, channels[0], channels[1], channels[2], channels[3], alpha, document.CmykProfile),
         });
         return document;
     }

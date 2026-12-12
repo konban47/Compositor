@@ -1,8 +1,12 @@
 # Compositor for Windows — 简体中文 / English
 
-2026-11-12：当前版本为 **1.6.6.5 Preview**，已合并上游 1.6.6（上游此后无新提交）。本版按“新建文档截图”重做新建文档（类别、预设卡片、搜索、预设详细信息与高级选项），修正“图像 → 模式”不显示当前模式并补上合并询问和 CMYK 色域压缩，新增智能滤镜（项目格式 v36）、Alt 单击分界线创建剪贴蒙版，测量记录并入窗口菜单的浮动面板，通道面板按钮右对齐。1.6.6.4 的图像菜单与调整对话框见[1.6.6.4 更新](UPDATES-1.6.6.4.md)。详见[更新记录](UPDATES-1.6.6.5.md)。
+**1.9.3.0 Preview** · 2026-12-12 · Windows x64 源码构建
 
-[下载 1.6.6.5 Preview](https://github.com/konban47/Compositor/releases/tag/windows-v1.6.6.5)：安装版 `Compositor-Windows-1.6.6.5-x64-setup.exe`、免安装版 `Compositor-Windows-1.6.6.5-x64-portable.zip` 和 `SHA256SUMS.txt`。发行包包含本版手册；[1.5.6.0 历史更新](UPDATES-1.5.6.0.md)及下方旧版本测试数字保留历史含义。
+[本次更新及移植范围](UPDATES-1.9.3.0.md) · [上游 1.9.3](https://github.com/robbietilton/Compositor/releases/tag/v1.9.3) · [上一版记录](UPDATES-1.6.6.5.md)
+
+打开滤镜或“色相／饱和度”后，用 Ctrl+Z 撤销面板中的调整，Ctrl+Shift+Z 或 Ctrl+Y 重做。拖动一次只记一步。输入数值后可用 ↑、↓ 微调，Shift 放大十倍。体积光、RGB 分离和渐进模糊可以在画布上用十字光标定位，Esc 取消本次定位。
+
+画笔工具新增墨水笔、石墨和抗锯齿选项。移动工具按 Alt+方向键复制并移动 1 像素，按 Alt+Shift+方向键移动副本 10 像素。文件菜单增加 WebP 和分层 PSD 导出，支持 16 位 RGB PSD／PSB 读取。Windows 工程格式仍为 v36。上游 MCP 服务、链接视频图层和 Metal 渲染路径未移植。
 
 新手先看[操作速查](QUICK-REFERENCE.md)。
 
@@ -10,28 +14,29 @@
 
 窗口、浮动面板、工作区与参考线操作见[窗口菜单手册](WINDOW-MENU.md)。
 
-基于 [Compositor](https://github.com/robbietilton/Compositor) 的独立 Windows 移植版。Windows 源码位于 `windows/`，macOS 源码保留在原目录。本分支为 `windows-port`，Windows 源码版本为 **1.6.6.5 Preview**。
+基于 [Compositor](https://github.com/robbietilton/Compositor) 的独立 Windows 移植版。Windows 源码位于 `windows/`，macOS 源码保留在原目录。本分支为 `windows-port`，Windows 源码版本为 **1.9.3.0 Preview**。
 
 全部按钮、工具与 35 个面板折叠图标属于同一图标体系（24 单位网格、1.5 线宽），浮窗按 Photoshop 样式；[图标设计说明](DESIGN.md#统一图标体系1514) · [浮窗与面板菜单](WINDOW-MENU.md#浮窗与面板菜单1514)。
 
-[下载 Windows 发行包](https://github.com/konban47/Compositor/releases/tag/windows-v1.6.6.5) · [迁移前项目调研](RESEARCH.md) · [来源和许可证](THIRD-PARTY-NOTICES.md)
+[Windows 构建与验证](https://github.com/konban47/Compositor/actions/workflows/windows.yml?query=branch%3Awindows-port) · [已发布版本](https://github.com/konban47/Compositor/releases) · [迁移前项目调研](RESEARCH.md) · [来源和许可证](THIRD-PARTY-NOTICES.md)
 
 2026-10-15 合并上游 1.5.3（`365b5745eda537f984f3d5bed1e53c361dbc9c91`）。1.5.3.0 新增选区／裁剪／切片选项、平滑圆角及窗口细节修复；操作与边界见 [SELECTION-CROP-SLICE.md](SELECTION-CROP-SLICE.md)，上游对应见 [UPDATES-1.5.3.0.md](UPDATES-1.5.3.0.md)。PSD、文字与蒙版操作仍见 [TYPE-AND-MASKS.md](TYPE-AND-MASKS.md)。
 
-使用说明：[本次更新](UPDATES-1.6.6.5.md) · [时间轴与图层复合](TIMELINE-AND-PRESETS.md) · [颜色管理](COLOR-MANAGEMENT.md)。
+使用说明：[本次更新](UPDATES-1.9.3.0.md) · [时间轴与图层复合](TIMELINE-AND-PRESETS.md) · [颜色管理](COLOR-MANAGEMENT.md)。
 
 现有功能手册：[性能](PERFORMANCE.md) · [取样与修复](UTILITY-RETOUCH.md) · [工具选项](TOOL-OPTIONS.md) · [画笔与 GIF](PAINTING-AND-GIF.md) · [文字与蒙版](TYPE-AND-MASKS.md)。
 
 ## 使用
 
 - 目标平台：Windows 11、Windows 10 22H2（待实机验收），**x64**。安装器历史最低门槛仍为 1809，不能据此推断框架支持或通过测试；详细支持矩阵见 [COMPATIBILITY.md](COMPATIBILITY.md)。不提供 32 位或原生 ARM64 包。
-- 安装版：运行 `Compositor-Windows-1.6.6.5-x64-setup.exe`。支持简体中文/英文安装向导、开始菜单、可选桌面快捷方式、卸载。安装需要管理员权限；缺失时安装微软 Visual C++ 运行库。
+- 在 Windows 构建页面选择对应提交，打包成功后下载 `Compositor-Windows-x64`。构建包内的安装文件和免安装压缩包可用 `SHA256SUMS.txt` 核对。
+- 安装版：运行 `Compositor-Windows-1.9.3.0-x64-setup.exe`。支持简体中文/英文安装向导、开始菜单、可选桌面快捷方式、卸载。安装需要管理员权限；缺失时安装微软 Visual C++ 运行库。
 - 免安装版：解压整个 `*-portable.zip`，运行文件夹中的 `Compositor.exe`。自带 .NET 运行时，无需安装 .NET SDK。若系统缺少 Visual C++ 2015–2022 x64 运行库，先运行随包提供的 `redist/vc_redist.x64.exe`。
 - 程序与安装包目前未做商业代码签名。只从本仓库下载；`SHA256SUMS.txt` 可用于校验文件完整性。
 - 中文系统默认简体中文；其他系统默认英文。使用 **帮助 → 语言 → 简体中文 / English** 切换，下次启动生效。
 - 界面中文字体随包提供，不依赖系统是否安装中文语言包。画布文字支持中文输入法预编辑、候选窗口光标位置、汉字字体回退、无空格中文段落换行。
 - `.comp` 是**文件夹项目**，包含 `manifest.json` 和图层资源。打开整个项目文件夹；保存时选择 `.comp` 名称。不要只复制 `manifest.json`。
-- 普通图像、PDF（页码/分辨率选择）、PSD/PSB（画板独立标签）、相机 RAW 通过“文件 → 导入图像”打开；PSD 转换限制会在导入报告中显示。PNG/JPEG/GIF/PDF/TIFF/EXR 通过“导出为”菜单输出；PDF 为单页合成图像。
+- 普通图像、PDF（页码/分辨率选择）、PSD/PSB（画板独立标签）、相机 RAW 通过“文件 → 导入图像”打开；PSD 转换限制会在导入报告中显示。PNG/JPEG/GIF/PDF/TIFF/EXR/WebP/PSD 通过“导出为”菜单输出；PDF 为单页合成图像。
 - 可将项目文件夹或图像路径作为参数：`Compositor.exe "D:\图片\项目.comp"`。
 - 设置保存在 `%APPDATA%\CompositorWindows`。卸载不会删除项目文件和个人设置。
 
@@ -182,7 +187,7 @@
 
 ### 项目兼容性
 
-当前读取版本 1–36（限已实现字段），智能对象上的智能滤镜使用 Windows 扩展 v36，多色标渐变映射、Photoshop 全部测量数据点和像素替换的方法与对齐使用 Windows 扩展 v35；溶解／深色／浅色混合模式、防止自动嵌套、智能对象堆栈模式和图层样式新选项使用 Windows 扩展 v34；链接的智能对象使用 Windows 扩展 v32；包含上游 v17 GIF 图层；可编辑渐变、路径外观、清晰度和颜色管理元数据使用 v28；仅含动画等旧字段的项目保存为 Windows 扩展 v27。新版图框、计数组、注释作者/双臂标尺及滤镜调整使用 Windows 扩展 v26；线条样式与端点使用 Windows 扩展 v25；工作路径使用 Windows 扩展 v24；平滑圆角和扩展切片属性使用 Windows 扩展 v23；非白色或透明画板背景使用 Windows 扩展 v22；画板参考线归属使用 Windows 扩展 v21；字符范围样式、文字几何、矢量孔洞规则、额外标签色和 ICC 配置使用 Windows 扩展 v20；新增八类可编辑调整层使用 Windows 扩展 v19；图像模式、位深、32 位浮点资源、变量／数据组、测量记录及新版文字布局使用 Windows 扩展 v18；标注使用 v17，直排和开放路径使用 v16。新增样式实例、高级混合、颜色标签、画框／画板及内嵌智能对象使用 Windows 扩展 v15；高级 OpenType、小型大写／全部大写／上下标、文字方向、动态文字或矢量字形等新增文字样式，以及任意轮廓形状使用 Windows 扩展 v14；非默认蒙版密度／羽化、矢量蒙版或 v13 文字样式使用 v13；仅使用锁定、链接、非默认填充或 Alpha 通道时写入 v12；其余保存为 v11。旧于相应特性的 Windows 版本会拒绝更高版本，上游 macOS 1.5.8 支持 v1–v17，但不支持 Windows v13–v28 扩展序列；Windows 已支持上游 v16 的三种滤镜调整层（当前为 8 位 CPU 合成），不能仅修改版本号强行降级；交付合成结果可导出 PNG。详细字段见 [项目格式 v36](../../docs/project-format.md#windows-extension-version-36)。
+当前读取版本 1–36（限已实现字段），智能对象上的智能滤镜使用 Windows 扩展 v36，多色标渐变映射、Photoshop 全部测量数据点和像素替换的方法与对齐使用 Windows 扩展 v35；溶解／深色／浅色混合模式、防止自动嵌套、智能对象堆栈模式和图层样式新选项使用 Windows 扩展 v34；链接的智能对象使用 Windows 扩展 v32；包含上游 v17 GIF 图层；可编辑渐变、路径外观、清晰度和颜色管理元数据使用 v28；仅含动画等旧字段的项目保存为 Windows 扩展 v27。新版图框、计数组、注释作者/双臂标尺及滤镜调整使用 Windows 扩展 v26；线条样式与端点使用 Windows 扩展 v25；工作路径使用 Windows 扩展 v24；平滑圆角和扩展切片属性使用 Windows 扩展 v23；非白色或透明画板背景使用 Windows 扩展 v22；画板参考线归属使用 Windows 扩展 v21；字符范围样式、文字几何、矢量孔洞规则、额外标签色和 ICC 配置使用 Windows 扩展 v20；新增八类可编辑调整层使用 Windows 扩展 v19；图像模式、位深、32 位浮点资源、变量／数据组、测量记录及新版文字布局使用 Windows 扩展 v18；标注使用 v17，直排和开放路径使用 v16。新增样式实例、高级混合、颜色标签、画框／画板及内嵌智能对象使用 Windows 扩展 v15；高级 OpenType、小型大写／全部大写／上下标、文字方向、动态文字或矢量字形等新增文字样式，以及任意轮廓形状使用 Windows 扩展 v14；非默认蒙版密度／羽化、矢量蒙版或 v13 文字样式使用 v13；仅使用锁定、链接、非默认填充或 Alpha 通道时写入 v12；其余保存为 v11。旧于相应特性的 Windows 版本会拒绝更高版本，上游 macOS 1.9.3 的格式已到 v24，与 Windows 同号扩展字段可能不同；Windows 已支持上游 v16 的三种滤镜调整层（当前为 8 位 CPU 合成），不能仅修改版本号强行降级；交付合成结果可导出 PNG。详细字段见 [项目格式 v36](../../docs/project-format.md#windows-extension-version-36)。
 
 ## 功能与迁移范围
 
@@ -208,7 +213,7 @@
 
 - Windows 使用 Avalonia / Skia 的 GPU 缓存显示与 CPU 参考分块合成；没有移植 Apple Metal、Core Image、Vision 的专有实现。主体识别使用 U²-NetP，结果与 Apple Vision 不同；对象选择按预测蒙版的连通区域选择，不是多实例语义分割。
 - Bloom/Glow 的实现近似原视觉效果；相机 RAW 先经 LibRaw 解码为 16 位 sRGB 再进入调整面板，不是完整的传感器域 RAW 流程。Camera Raw 点颜色从前景色加入，原生 Mac 面板的直接取样交互未完全复刻。
-- PSD/PSB 不是 Photoshop 的完整可编辑往返格式；不支持的项目按导入报告说明处理。可导出 PNG/JPEG/PDF/TIFF，不提供 PSD 写回；PDF 不保留矢量文字和图层。
+- PSD/PSB 不是 Photoshop 的完整可编辑往返格式；不支持的项目按导入报告说明处理。“导出为”和“存储副本”可写出分层 RGB PSD。智能对象和文字栅格化，样式和调整在合成图中保留。PDF 不保留矢量文字和图层。
 - 删除剪贴来源提供“烘焙后删除／释放链接后删除／取消”，支持撤销。图层支持拖动排序；跨项目图层拖放等交互仍与原生 Mac 不同。
 - 通道编辑面板为 RGB 和最多 64 个 Alpha 通道；图像菜单提供 CMYK/Lab TIFF 转换及通道计算，但工作合成为 sRGB，提供 ICC 软打样、色域警告和 CMYK JPEG／TIFF／PDF 输出；不提供原生 CMYK/Lab 通道编辑或专色。Alpha 为全画布灰度图，单通道受 200 MP 和文档资源预算限制；导出预览同样受单表面限制，8 位 RGB 大画布仍可用分块“导出 PNG”；16／32 位或其他模式的导出受单表面上限限制。扫描线光晕使用 CPU 全分辨率模糊，与 macOS 缩小预览算法存在轻微差异。
 - 属性面板现提供 OpenType 特性开关（连字、字距调整和 `dlig`／`onum`／`frac`／`ss01` 等特性标签）、小型大写、全部大写、上标、下标、自动／从左到右／从右到左方向、动态文字标记（`{width}`、`{date}` 等），以及“转换为框架”和“转换为矢量形状”。文字以 Skia 加 HarfBuzz 塑形，阿拉伯语、希伯来语及诸多印度语系文字获得连写、上下文形变和从右到左排序；拉丁、中文等无上下文形变的文字仍逐字排版以保留逐字颜色与字体。
@@ -236,26 +241,24 @@ Inno Setup 不在默认位置时，增加 `-InnoCompiler "C:\path\to\ISCC.exe"`�
 
 首次构建还会下载并校验固定版本的 Python/OpenColorIO/NumPy，详见 [颜色管理](COLOR-MANAGEMENT.md)。构建脚本会从微软官网下载签名有效的 C++ 运行库，**不会在构建机安装它**。GitHub Actions 使用 Inno Setup 构建安装包，并在临时 runner 上验证安装／卸载。首次发布时因 Fork 工作流被停用而使用本机验证；2026-10-17 已恢复 Actions，补充验证结果见[更新记录](UPDATES-1.5.3.1.md)。
 
-核心与界面回归的本版结果见 [更新说明](UPDATES-1.6.6.5.md)及 Release 的对应提交 Actions 链接。`--interaction-checks`、`--windows-checks`、`--tool-options-checks` 和 `--color-checks` 等参数后跟截图路径，支持隔离的 `COMPOSITOR_SETTINGS_DIR` 和 en/zh-CN 两种语言。`windows/scripts/check-docs.ps1` 检查应用／安装包／文档版本、格式字段及当前功能说明，CI 在构建前执行以减少文档漂移。
+核心与界面回归的本版结果见 [更新说明](UPDATES-1.9.3.0.md)及对应提交的 Actions 日志。`--interaction-checks`、`--windows-checks`、`--tool-options-checks` 和 `--color-checks` 等参数后跟截图路径，支持隔离的 `COMPOSITOR_SETTINGS_DIR` 和 en/zh-CN 两种语言。`windows/scripts/check-docs.ps1` 检查应用／安装包／文档版本、格式字段及当前功能说明，CI 在构建前执行以减少文档漂移。
 
 CLI 位于包内 `cli/Compositor.Cli.exe`，运行 `--help` 查看命令。
-
-## English
-
-This update adds screenshot-guided type and paragraph panels, notes, persistent layer comps, frame/video timelines, an assign-profile preview, and the shared contour/preset manager. Layout follows the references while controls, text and theme remain Compositor’s. See [timeline and preset boundaries](TIMELINE-AND-PRESETS.md).
-
-An independent Windows x64 port retaining Compositor's `.comp` folder format. Based on the MIT Windows work by chenguisen, reference sources merged through upstream macOS 1.6.6 and commit 02e5398; Windows feature parity is tracked individually in [UPDATES-1.6.6.5.md](UPDATES-1.6.6.5.md), with local ONNX subject masks, newer editing behavior, safer saves, Windows packaging, and Simplified Chinese localization/input/fonts added. See [provenance](THIRD-PARTY-NOTICES.md).
-
-Download the installer or extract the complete portable archive and run `Compositor.exe`. .NET is bundled; the Microsoft Visual C++ x64 runtime may be needed and is included in `redist/`. Choose Help → Language to switch English/Chinese on restart. Neither the executable nor installer is commercially code-signed.
-
-Windows **1.6.6.5 Preview** is available as an installer and portable archive in [GitHub Releases](https://github.com/konban47/Compositor/releases/tag/windows-v1.6.6.5), with SHA-256 checksums. 1.6.6.5 rebuilds New Document after Photoshop (Recent, Saved, Photo, Print, Art & Illustration, Web, Mobile and Film & Video presets as cards with search; Preset Details with name and Save Preset, units, orientation, artboard, resolution, color mode and depth, background contents and a swatch; Advanced Options with the color profile and pixel aspect ratio), makes Image > Mode show and switch the current mode with Photoshop's merge prompt and clips colors into the CMYK gamut, adds smart filters on smart objects with their rows, marks, blending options and menus (project format v36), Alt-click between layers to clip, and the Measurement Log as the Window menu's floating panel. 1.6.6.4 rebuilt the Image menu after Photoshop: every adjustment dialog (Levels, Curves, Exposure, Hue/Saturation, Black & White, Color Balance, Gradient Map, Brightness/Contrast, Vibrance, Photo Filter, Channel Mixer, Color Lookup, Posterize, Threshold, Selective Color, Shadows/Highlights, HDR Toning, Match Color, Replace Color) with its presets menu, histogram, eyedroppers and Auto; Auto Color Correction Options; Curves display options and the pencil; multi-stop Gradient Maps with dither and method; Use Legacy Brightness/Contrast; HDR Toning's four methods and toning curve; Image Size with Fit To presets, Auto Resolution, eight resample methods, Scale Styles and columns; Canvas Size with the extension color; Apply Image and Calculations with 23 blending modes and a mask; Variables with Fit, Fill, As Is and Conform; all of Photoshop's data points, a Measurement Log panel, measurement-scale presets, Scale Marker fonts and Trap units (project format v35). 1.6.6.3 rebuilt the Layer menu and its dialogs after Photoshop (New Layer and New Group with color, mode, opacity, clipping and neutral fill, Duplicate Layer to another or a new document, New Artboard with preset sizes, Add Frame, Lock Layers with Prevent Auto-Nesting, Global Light with altitude), redoes the Layer Style dialog (Make Default and Reset to Default, an angle dial, a Contour Editor, Gloss Contour, multi-stop gradients with gradient methods, glow range and jitter, stroke overprint, Layer Knocks Out Drop Shadow, grouped styles), adds smart-object Stack Modes, Reveal in Explorer, Embed All Linked and Convert to Linked, and the Dissolve, Darker Color and Lighter Color blend modes (project format v34). 1.6.6.2 rebuilt Preferences page for page after Photoshop (framed groups, two-column options, Alt access keys, swatches, slider fields and a Description box; settings without a Compositor counterpart are shown disabled with the reason), wires up the Windows color picker, default interpolation, Beep When Done, per screen mode pasteboard colors and borders, Zoom Clicked Point to Center, history log location and detail, Save As to Original Folder, the memory share, scratch disks for recovery copies, four painting cursors, grid color presets, gamut warning color, seven ruler units, artboard guide and grid styles and smart quotes, and adds Camera Raw Preferences whose JPEG/TIFF handling and Workflow options (depth, resize to fit, resolution, output sharpening, smart objects) apply to developed images. It also defines brush presets and patterns from the whole canvas when nothing is selected, gives Content-Aware Fill a brush-sized +/− cursor, per-tool options bars and PatchMatch refinement with patch voting, lets the Move tool drag the pixels inside a selection, and lets Perspective Crop take four clicked corners. 1.6.6.1 rebuilt the rest of the Edit menu after Photoshop: the Content-Aware Fill workspace (sampling brush and lasso, sampling area options, color and rotation adaptation, scale, mirror, output to the current, a new or a duplicate layer), Sky Replacement with a sky library, Color Settings with Custom RGB, Custom CMYK, Custom Dot Gain and Custom Gray Gamma, Keyboard Shortcuts and Menus with sets, legacy shortcuts, hidden and colored menu items, PDF Presets used by Export As, and the Preset Manager’s gear menu and name dialogs. This release merges upstream 1.6.3 and adds Reduce Noise as a filter and a filter layer, Keep Subject Clear, Show Extras, Distances, drag-out sizes and the selection's size in the status bar, and draws the title bar as Windows 11 does, with Snap Layouts and no band above the caption buttons; manuals now live in `windows/docs`. 1.5.14.0 ported Volumetric Light's depth from upstream through `76b7921` (Distance, Depth Contrast and Extract Depth; the first use downloads Depth Anything V2 Small as ONNX and checks its SHA-256, since upstream's Core ML model cannot run on Windows), redraws every button, tool and panel icon in one system after upstream's icon style and Photoshop's meanings (upstream's own drawings and app icon are used as they are), and gives floating panels Photoshop's tabs, collapse, close and ≡ panel menu without changing how they dock or float. 1.5.13.0 ported Rim Light and Volumetric Light (`b9a0ed8`, `97c3b3f`, `1405545`) as CPU filters; Save for Web writes HTML with table or CSS slices (Output Settings) and frame animations as GIF; Save a Copy writes layered PSD; File > Automate adds Photomerge, Merge to HDR Pro and Lens Correction with the bundled lensfun database; notes read and write PDF, FDF and XFDF and PDF Presentation can include them; Flatten All Masks / Layer Effects handle groups and GIF layers; JavaScript and JSX files run through the Jint interpreter from File > Scripts > Browse and the Script Events Manager; linked smart objects and File > Package are available. Copy, paste and Layer via Copy keep 16-bit samples. Print events, Adobe Bridge and Adobe lens profiles remain unavailable. See [file workflows and remaining limitations](FILE-WORKFLOWS.md). Earlier painting, text, timeline and color features remain available. Color settings now include an independently implemented ACE-compatible ICC engine, Microsoft ICM and Little CMS; bundled OpenColorIO 2.4.2 handles scene/HDR transforms. This is not Adobe's proprietary ACE binary or a bit-exact clone. Creative Cloud synchronization is absent. See [color management](COLOR-MANAGEMENT.md). Validation and remaining upstream differences are tracked in [the update notes](UPDATES-1.6.6.5.md). Windows Server CI does not certify manual Windows 10 testing, physical pen pressure, or administrator upgrade behavior. Skia GPU display, CPU reference compositing and U²-NetP replace Apple-specific implementations; PSD import retains reported limitations; PSD export writes pixel layers, groups, masks and clipping, and lists what it writes as pixels.
-
-Packaged-app regressions and fresh install/uninstall checks run on temporary Windows Server 2025 runners. The release page links the checks for the exact packaged commit. Core tests, English/Chinese UI suites, scalar-memory gates and packaged-app checks run on Windows Server 2022 and 2025; exact results belong to the release commit.
-
-The repository includes reproducible build/package scripts, core tests and headless UI checks. Windows updates use `windows-v*` releases in this fork, never the upstream macOS DMG feed.
 
 图 1–24 的图框、吸管、标注、移除、修复画笔、仿制源、修补、内容识别移动及红眼操作见 [辅助与修饰工具](UTILITY-RETOUCH.md)。
 
 历史记录：[1.5.6.1 更新](UPDATES-1.5.6.1.md)。
 
 相关手册：[画笔与 GIF](PAINTING-AND-GIF.md) · [工具与修饰](UTILITY-RETOUCH.md)。
+
+## English
+
+Windows **1.9.3.0 Preview** is a source build. The branch includes upstream macOS 1.9.3 through [4ffa040](https://github.com/robbietilton/Compositor/commit/4ffa04028b776874ca5fbce546d8237c5c20fad0). See [Windows CI](https://github.com/konban47/Compositor/actions/workflows/windows.yml?query=branch%3Awindows-port) and [published Windows releases](https://github.com/konban47/Compositor/releases). The independent Windows port builds on the MIT work by chenguisen. See [provenance](THIRD-PARTY-NOTICES.md).
+
+Use Ctrl+Z and Ctrl+Shift+Z in filter and Hue/Saturation dialogs to step through pending edits. Arrow keys adjust numeric fields. Shift multiplies the increment by ten. Position light and split centers or draw the progressive blur line on the canvas. Focus the canvas and use Alt+arrows to duplicate and nudge with the Move tool. The Brush tool adds Ink Pen, Graphite and an anti-alias switch.
+
+Export As offers WebP and original-size layered PSD. RGB PSD/PSB import supports 8 and 16 bits per channel. Only a subset of solid-color effects remains editable on import. PSD output rasterizes type and smart objects. The composite retains the look of effects and adjustments. Keep the original Windows v36 project for editing. The macOS MCP service, linked video layers and Metal-specific optimizations remain outside the Windows port. See [port notes](UPDATES-1.9.3.0.md).
+
+Run the installer or extract the complete portable archive and start `Compositor.exe`. .NET is bundled. The Microsoft Visual C++ x64 runtime is included under `redist/`. Choose Help → Language and restart to switch languages. Neither binary is commercially code-signed. Windows Server CI results do not establish Windows 10 desktop compatibility.
+
+Windows updates use `windows-v*` releases in this fork.

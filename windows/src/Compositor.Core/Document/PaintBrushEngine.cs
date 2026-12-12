@@ -97,9 +97,11 @@ public static class PaintBrushEngine
             {
                 var at = toDocument.MapPoint(x + .5f, y + .5f); var dx = at.X - dab.At.X; var dy = at.Y - dab.At.Y;
                 var tipX = (dx * cos + dy * sin) / dab.Radius * (dab.FlipX ? -1 : 1); var tipY = (-dx * sin + dy * cos) / (dab.Radius * dab.Roundness) * (dab.FlipY ? -1 : 1);
-                var shape = BrushDabs.Tip(options.Tip, tipX, tipY, options.Pencil ? 1 : brush.Hardness);
+                var shape = BrushDabs.Tip(options.Tip, tipX, tipY, options.Pencil || !options.Antialias || options.Family == PaintTipFamily.Pen ? 1 : brush.Hardness);
                 if (brush.TipImage is { } image) { var side = Math.Max(image.Width, image.Height); var tx = (int)Math.Floor(tipX * side / 2 + image.Width / 2d); var ty = (int)Math.Floor(tipY * side / 2 + image.Height / 2d); if (tx < 0 || ty < 0 || tx >= image.Width || ty >= image.Height) continue; var c = image.GetPixel(tx, ty); shape = (1 - (.2126 * c.Red + .7152 * c.Green + .0722 * c.Blue) / 255) * c.Alpha / 255; }
-                if (options.Pencil || brush.Mode == BrushMode.ColorReplacement && !options.ReplaceAntialias) shape = shape >= .5 ? 1 : 0;
+                if (options.Family == PaintTipFamily.Pen && options.Antialias && options.Tip is 0 or 1 && brush.TipImage is null)
+                    shape = Math.Clamp((1 - Math.Sqrt(tipX * tipX + tipY * tipY)) * dab.Radius + .5, 0, 1);
+                if (options.Pencil || !options.Antialias || brush.Mode == BrushMode.ColorReplacement && !options.ReplaceAntialias) shape = shape >= .5 ? 1 : 0;
                 if (brush.Erasing && options.EraserMode == 2) shape = Math.Abs(tipX) <= 1 && Math.Abs(tipY) <= 1 ? 1 : 0;
                 if (shape <= 0) continue;
                 if (options.DualEnabled)
@@ -117,6 +119,12 @@ public static class PaintBrushEngine
                     grain = Math.Clamp((grain - .5) * (1 + options.TextureContrast * 3) + .5 + options.TextureBrightness, 0, 1); if (options.TextureInvert) grain = 1 - grain;
                     var depth = Math.Max(options.TextureMinimumDepth, options.TextureDepth * Control(options.TextureControl) * (1 - options.TextureJitter * BrushDabs.Random(brush.Seed, dab.Index, 140)));
                     shape *= options.TextureMode switch { 1 => 1 - depth + depth * grain, 2 => 1 - depth + depth * Math.Min(shape, grain), 3 => 1 - depth + depth * Math.Max(shape, grain), 4 => 1 - depth + depth * Math.Abs(shape - grain), 5 => 1 - depth + depth * BrushBlending.Channel((float)shape, (float)grain, PaintBlend.ColorBurn), _ => Math.Clamp(1 - depth + grain, 0, 1) };
+                }
+                if (options.Family == PaintTipFamily.Graphite)
+                {
+                    // Fixed paper grain keeps repeated passes aligned and avoids flicker in previews.
+                    var grain = BrushDabs.Random(47, (int)Math.Floor(at.X), (int)Math.Floor(at.Y));
+                    shape *= grain < .16 ? 0 : .15 + .85 * grain * grain;
                 }
                 if (options.Noise) shape *= BrushDabs.Random(brush.Seed, x + y * asset.Width, dab.Index + 170);
                 if (options.WetEdges) { var r = Math.Sqrt(tipX * tipX + tipY * tipY); shape *= .35 + .65 * Math.Clamp(r * r, 0, 1); }

@@ -253,3 +253,25 @@ foreach ($path in @('README.md','windows/docs/README.md')) {
     if (!(Read-Repo $path).Contains('TIMELINE-AND-PRESETS.md')) { throw "Timeline/preset guide missing from $path" }
 }
 if (!(Read-Repo '.github/workflows/windows.yml').Contains('--asset-workflow-checks')) { throw 'Asset workflow checks missing from CI.' }
+
+# The homepage, handoff and packaged manual should all point at the same set of release notes.
+foreach ($path in @('README.md', 'windows/docs/README.md', 'windows/docs/TASK-CHECKPOINT.md')) {
+    $body = Read-Repo $path
+    if (!$body.Contains("UPDATES-$version.md") -or !$body.Contains("**$version Preview**")) {
+        throw "$path is missing the current version or update link."
+    }
+}
+foreach ($path in @('README.md', 'windows/docs/README.md', 'windows/docs/FILE-WORKFLOWS.md', 'windows/docs/QUICK-REFERENCE.md', $updates)) {
+    $body = Read-Repo $path
+    if ($body.Contains('不提供 PSD 写回') -or !$body.Contains('WebP') -or !$body.Contains('分层 PSD')) {
+        throw "$path has stale export capabilities."
+    }
+    $parent = Split-Path -Parent (Join-Path $repo $path)
+    foreach ($link in [regex]::Matches($body, '\]\(([^)#?]+\.md)(?:#[^)]*)?\)')) {
+        $file = $link.Groups[1].Value
+        if ($file -notmatch '^https?://' -and !(Test-Path -LiteralPath (Join-Path $parent $file) -PathType Leaf)) {
+            throw "Broken manual link in $path -> $file"
+        }
+    }
+}
+Write-Output 'PASS: versioned handoff, manual links and layered PSD/WebP coverage agree.'

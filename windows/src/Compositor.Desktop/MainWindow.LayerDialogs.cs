@@ -81,11 +81,17 @@ public sealed partial class MainWindow
             {
                 made = LayerEdits.Duplicate(doc, layer.ID); if (made is null) return false;
                 var copy = doc.Layers.First(l => l.ID == made); copy.Name = choice.Name;
-                if (choice.Artboard is { } board) copy.ParentID = board;
+                if (choice.Artboard is { } board && board != copy.ParentID)
+                {
+                    copy.ParentID = board;
+                    copy.MaskSourceID = null;
+                    foreach (var clipped in doc.Layers.Where(l => l.MaskSourceID == made)) clipped.ParentID = board;
+                }
                 return true;
             }); Reselect(made); return;
         }
-        if (LayerClipboard.Copy(doc, [layer.ID]) is not { } clip) return;
+        var stack = doc.Layers.Where(l => l.ID == layer.ID || l.MaskSourceID == layer.ID).Select(l => l.ID);
+        if (LayerClipboard.Copy(doc, stack) is not { } clip) return;
         if (choice.Document < 0)
         {
             var fresh = new CanvasDocument(Guid.NewGuid(), doc.Width, doc.Height, doc.Resolution);
@@ -96,7 +102,7 @@ public sealed partial class MainWindow
         var target = tabs[choice.Document]; var other = target.Document!;
         target.History.Begin("Duplicate Layer", other, null);
         var ids = clip.Paste(other, null);
-        if (ids.Count > 0) { var copy = other.Layers.First(l => l.ID == ids[0]); copy.Name = choice.Name; if (choice.Artboard is { } board) copy.ParentID = board; }
+        if (ids.Count > 0) { var copy = other.Layers.First(l => l.ID == ids[0]); copy.Name = choice.Name; if (choice.Artboard is { } board) foreach (var root in other.Layers.Where(l => ids.Contains(l.ID))) root.ParentID = board; }
         target.History.End(other, ids.Count > 0 ? ids[0] : null);
         RefreshTabs(); Say(Localize.Format($"Duplicated into {target.Name}"));
     }

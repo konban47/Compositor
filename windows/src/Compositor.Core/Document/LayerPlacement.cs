@@ -27,6 +27,7 @@ public static class LayerPlacement
         {
             ParentID = active is { IsGroup: true } ? active.ID : active?.ParentID,
         };
+        layer.MaskSourceID = InheritedClip(document, active);
         document.Layers.Insert(Above(document, active), layer);
         return layer.ID;
     }
@@ -75,6 +76,7 @@ public static class LayerPlacement
         {
             ParentID = active is { IsGroup: true } ? active.ID : active?.ParentID,
         };
+        layer.MaskSourceID = InheritedClip(document, active);
         document.Layers.Insert(Above(document, active), layer);
         return layer.ID;
     }
@@ -307,7 +309,15 @@ public static class LayerPlacement
         activeID is { } id ? document.Layers.FirstOrDefault(layer => layer.ID == id) : null;
 
     /// <summary>Where a new layer goes: just above the active one, and inside a folder above its contents.</summary>
-    private static int Above(CanvasDocument document, ImageLayer? active)
+    internal static Guid? InheritedClip(CanvasDocument document, ImageLayer? active)
+    {
+        if (active is null || active.IsGroup) return null;
+        var next = document.Layers.Skip(document.Layers.IndexOf(active) + 1).FirstOrDefault(l => l.ParentID == active.ParentID);
+        var source = active.MaskSourceID ?? active.ID;
+        return next?.MaskSourceID == source ? source : null;
+    }
+
+    internal static int Above(CanvasDocument document, ImageLayer? active)
     {
         if (active is null) return document.Layers.Count;
         var insertion = document.Layers.IndexOf(active) + 1;

@@ -167,11 +167,16 @@ internal sealed class ValueBox : TextBox
         Width = AdjustmentKit.BoxWidth; Height = 30; MinHeight = 0; Padding = new Thickness(8, 4); VerticalContentAlignment = VerticalAlignment.Center;
         ScrollViewer.SetVerticalScrollBarVisibility(this, ScrollBarVisibility.Disabled);
         _value = Math.Clamp(value, min, max); Show();
-        KeyDown += (_, e) =>
+        AddHandler(KeyDownEvent, (_, e) =>
         {
-            if (e.Key == Key.Enter) { Read(); SelectAll(); }
-            else if (e.Key is Key.Up or Key.Down) { Value += (e.Key == Key.Up ? 1 : -1) * Step * (e.KeyModifiers.HasFlag(KeyModifiers.Shift) ? 10 : 1); SelectAll(); e.Handled = true; }
-        };
+            if (e.Key == Key.Enter) { Read(); SelectAll(); e.Handled = true; }
+            else if (e.Key is Key.Up or Key.Down && e.KeyModifiers is KeyModifiers.None or KeyModifiers.Shift)
+            {
+                var increment = Math.Max(Step, NumericSteps.ForRange(Maximum - Minimum));
+                Value = Parsed() + (e.Key == Key.Up ? 1 : -1) * increment * (e.KeyModifiers == KeyModifiers.Shift ? 10 : 1);
+                SelectAll(); e.Handled = true;
+            }
+        }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
         LostFocus += (_, _) => Read();
     }
     /// <summary>Reads what has been typed and not yet entered.</summary>
@@ -187,11 +192,13 @@ internal sealed class ValueBox : TextBox
             _value = next; Show(); ValueChanged?.Invoke();
         }
     }
-    private void Show() => Text = (_signed && _value > 0 ? "+" : "") + _value.ToString(_format, CultureInfo.CurrentCulture) + _suffix;
-    private void Read()
+    private void Show() => Text = Formatted;
+    private string Formatted => (_signed && _value > 0 ? "+" : "") + _value.ToString(_format, CultureInfo.CurrentCulture) + _suffix;
+    private void Read() { if (Text != Formatted) Value = Parsed(); }
+    private double Parsed()
     {
         var digits = new string((Text ?? "").Where(c => char.IsDigit(c) || c is '-' or '.' or ',' or '+').ToArray());
-        if (double.TryParse(digits, NumberStyles.Float, CultureInfo.CurrentCulture, out var parsed) && double.IsFinite(parsed)) Value = parsed; else Show();
+        return double.TryParse(digits, NumberStyles.Float, CultureInfo.CurrentCulture, out var parsed) && double.IsFinite(parsed) ? parsed : _value;
     }
 }
 

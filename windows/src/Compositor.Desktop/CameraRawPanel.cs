@@ -15,7 +15,7 @@ namespace Compositor.Desktop;
 /// </summary>
 internal sealed class CameraRawPanel
 {
-    private readonly List<(Slider Slider, Action<CameraRawSettings, double> Set, TextBlock Readout, string Format)> _rows = [];
+    private readonly List<(Slider Slider, Action<CameraRawSettings, double> Set, ValueBox Readout, string Format)> _rows = [];
     /// <summary>The panel's amounts by the label their row carries, which is how the self check moves one.</summary>
     private readonly Dictionary<string, Slider> _labelled = [];
     private readonly ComboBox _glowStyle = new();
@@ -194,6 +194,7 @@ internal sealed class CameraRawPanel
     /// self check, so what it drives is the path a press takes.</summary>
     public void Apply()
     {
+        foreach (var row in _rows) if (row.Readout.IsFocused) row.Readout.Commit();
         SetDrawing(false);
         Applied?.Invoke(Current());
     }
@@ -727,8 +728,15 @@ internal sealed class CameraRawPanel
     {
         var slider = new Slider { Minimum = least, Maximum = most, Value = value, MinWidth = 40, Height = 28, MinHeight = 0, Margin = new Thickness(8,0) };
         CompactSlider.Apply(slider);
-        var readout = new TextBlock { Text = Localize.Text(""), Width = 44, VerticalAlignment = VerticalAlignment.Center };
-        void UpdateReadout() => readout.Text = slider.Value.ToString(format);
+        var readout = new ValueBox(least, most, value, format, tag: label + " value") { Width = 64, FontSize = 12, Padding = new Thickness(4, 2) };
+        var syncing = false;
+        readout.ValueChanged += () => { if (!syncing) slider.Value = readout.Value; };
+        void UpdateReadout()
+        {
+            syncing = true;
+            try { readout.Value = slider.Value; }
+            finally { syncing = false; }
+        }
         slider.PropertyChanged += (_, change) =>
         {
             if (change.Property != Slider.ValueProperty) return;
@@ -736,7 +744,7 @@ internal sealed class CameraRawPanel
             RefreshPreview();
         };
         UpdateReadout();
-        var row = new Grid { ColumnDefinitions = new ColumnDefinitions("150,*,44"), MinHeight = 30 };
+        var row = new Grid { ColumnDefinitions = new ColumnDefinitions("130,*,64"), MinHeight = 30 };
         var title = new TextBlock { Text = Localize.Text(label), FontSize = 12, TextWrapping = Avalonia.Media.TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center };
         row.Children.Add(title); Grid.SetColumn(slider, 1); row.Children.Add(slider); Grid.SetColumn(readout, 2); row.Children.Add(readout); parent.Children.Add(row);
         _rows.Add((slider, set, readout, format));

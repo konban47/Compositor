@@ -110,7 +110,20 @@ internal sealed class ColorPickerDialog : DialogWindow
         models.Children.Add(hsb); models.Children.Add(lab); models.Children.Add(rgb); models.Children.Add(cmyk);
 
         _hex.Width = 96; _hex.FontFamily = new FontFamily("Consolas,Menlo,monospace");
-        _hex.KeyDown += (_, pressed) => { if (pressed.Key == Key.Enter) { CommitHex(); pressed.Handled = true; } };
+        _hex.PropertyChanged += (_, change) =>
+        {
+            if (_showing || change.Property != TextBox.TextProperty || PickerHsb.FromHex(_hex.Text ?? "") is not { } parsed) return;
+            _hsb.SetRgb(parsed);
+            Refresh(keepHex: true);
+        };
+        _hex.KeyDown += (_, pressed) =>
+        {
+            if (pressed.Key != Key.Enter) return;
+            pressed.Handled = true;
+            if (PickerHsb.FromHex(_hex.Text ?? "") is null) { _hex.SelectAll(); return; }
+            CommitHex();
+            Ok.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        };
         _hex.LostFocus += (_, _) => CommitHex();
         var hex = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Margin = new Thickness(26, 8, 0, 0), Children = { new TextBlock { Text = "#", VerticalAlignment = VerticalAlignment.Center, Foreground = Skin.SecondaryBrush }, _hex } };
         _webOnly.IsCheckedChanged += (_, _) => Refresh();
@@ -199,7 +212,8 @@ internal sealed class ColorPickerDialog : DialogWindow
     private static byte Byte(double value) => (byte)Math.Clamp(Math.Round(value * 255), 0, 255);
 
     /// <summary>The field's mark, the strip's arrows, the swatch and all the numbers, from the one place so they can't disagree.</summary>
-    private void Refresh()
+    private void Refresh() => Refresh(keepHex: false);
+    private void Refresh(bool keepHex)
     {
         _field.Show(); _hue.Show();
         var colour = Colour;
@@ -212,7 +226,7 @@ internal sealed class ColorPickerDialog : DialogWindow
             Put("Red", colour.Red * 255); Put("Green", colour.Green * 255); Put("Blue", colour.Blue * 255);
             var lab = ToLab(colour); Put("L", lab.L); Put("A", lab.A); Put("B", lab.B);
             var cmyk = ToCmyk(colour); Put("C", cmyk.C); Put("M", cmyk.M); Put("Y", cmyk.Y); Put("K", cmyk.K);
-            _hex.Text = PickerHsb.Text(colour);
+            if (!keepHex) _hex.Text = PickerHsb.Text(colour);
         }
         finally { _showing = false; }
         Moved?.Invoke(colour);

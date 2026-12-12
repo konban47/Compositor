@@ -104,6 +104,6 @@ public static class LayerExport
         foreach (var candidate in document.Layers)
             candidate.IsVisible = candidate.ID == id || ancestors.Contains(candidate.ID)
                 || included.Contains(candidate.ID) && candidate.IsVisible;
-        // Keep invisible clipping bases in the hierarchy: their pixels still define coverage.
+        document.ClipCoverageOnly = layer.MaskSourceID;
     }
 }

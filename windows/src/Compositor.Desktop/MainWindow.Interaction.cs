@@ -196,14 +196,15 @@ public sealed partial class MainWindow
     private Control LayerRow(ImageLayer layer, int depth, string notes)
     {
         ImageLayer? Current() => _document?.Layers.FirstOrDefault(item => item.ID == layer.ID);
-        var eye = new Button { Content = new LayerEye(layer.IsVisible) { Width = 18, Height = 18 }, Width = 30, Height = double.NaN, VerticalAlignment = VerticalAlignment.Stretch,
+        var visible = _document is { } owner && LayerEdits.EyeVisible(owner, layer);
+        var eye = new Button { Content = new LayerEye(visible) { Width = 18, Height = 18 }, Width = 30, Height = double.NaN, VerticalAlignment = VerticalAlignment.Stretch,
             Padding = new Thickness(3), Background = Brushes.Transparent, BorderThickness = new Thickness(0), Focusable = false, Tag = "visibility" };
-        ToolTip.SetTip(eye, Localize.Text(layer.IsVisible ? "Hide Layer" : "Show Layer"));
-        Avalonia.Automation.AutomationProperties.SetName(eye, Localize.Text(layer.IsVisible ? "Hide Layer" : "Show Layer"));
+        ToolTip.SetTip(eye, Localize.Text(visible ? "Hide Layer" : "Show Layer"));
+        Avalonia.Automation.AutomationProperties.SetName(eye, Localize.Text(visible ? "Hide Layer" : "Show Layer"));
         eye.Click += (_, _) =>
         {
             if (_document is not { } document || Current() is not { } current) return;
-            Edit("Layer Visibility", () => LayerEdits.SetVisible(document, current.ID, !current.IsVisible));
+            Edit("Layer Visibility", () => LayerEdits.ToggleEye(document, current));
             ShowLayers(document);
         };
         var panel = new Grid { ColumnDefinitions = new ColumnDefinitions("30,Auto,Auto,Auto,Auto,*,Auto,Auto"), MinHeight = layer.IsGroup ? 28 : Math.Max(42, EditorPreferences.Current.LayerThumbnailSize + 10) };

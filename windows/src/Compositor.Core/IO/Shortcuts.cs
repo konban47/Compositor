@@ -318,6 +318,8 @@ public static class Shortcuts
                      ("Left", "Left"), ("Right", "Right"), ("Up", "Up"), ("Down", "Down"),
                  })
         {
+            Canvas($"Duplicate and Nudge {direction} 1 px", key, Alt);
+            Canvas($"Duplicate and Nudge {direction} 10 px", key, Alt | Shift);
             Canvas($"Nudge {direction} 1 px", key);
             Canvas($"Nudge {direction} 10 px", key, Shift);
             // The Mac's Command-with-an-arrow rows: they move the pixels inside the selection rather than the

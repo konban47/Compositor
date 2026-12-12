@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using Compositor.Core.Document;
 using Compositor.Core.Format;
+using Compositor.Core.IO;
 using Compositor.Core.IO.PSD;
 using Compositor.Core.Model;
 using ImageMagick;
@@ -16,6 +17,15 @@ public sealed class PsdWriterTests
     {
         var bitmap = Bitmaps.Allocate(Bitmaps.ColorInfo(rect.Width, rect.Height)); bitmap.Erase(color);
         return new ImageLayer(Guid.NewGuid(), ImportedImage.Create(bitmap, name), new LayerTransform(rect.Left, rect.Top, rect.Width, rect.Height), name);
+    }
+
+    [Fact]
+    public void ExportAsPsdNeverReturnsFlatPngBytes()
+    {
+        using var doc = Layered(out _, out _, out _, out _, out _);
+        using var result = ExportImage.Encode(doc, new(ExportFormat.Psd, doc.Width, doc.Height));
+        Assert.True(result.Bytes.AsSpan().StartsWith("8BPS"u8));
+        Assert.Throws<ArgumentException>(() => ExportImage.Encode(doc, new(ExportFormat.Psd, doc.Width + 1, doc.Height)));
     }
 
     private static CanvasDocument Layered(out ImageLayer back, out ImageLayer folder, out ImageLayer inside, out ImageLayer clip, out ImageLayer hidden)
@@ -92,6 +102,13 @@ public sealed class PsdWriterTests
         Assert.Equal(16, bytes[22] << 8 | bytes[23]);
         using var read = new MagickImage(bytes);
         Assert.Equal(16u, read.Depth);
+        var parsed = PsdDocumentBuilder.Build(PsdReader.Read(bytes, 200, "round trip"), 200);
+        using var reopened = parsed.Snapshot().ToDocument();
+        Assert.Equal(16, reopened.Image.Depth);
+        var layer = Assert.Single(reopened.Layers);
+        Assert.Equal(16, layer.Asset!.BitDepth);
+        var sample = MemoryMarshal.Cast<byte, float>(layer.Asset.Deep!.GetPixelSpan())[0];
+        Assert.Equal(1000, (int)Math.Round(sample * 65535));
         // Between two 8-bit levels, which only 16 bits keep.
         Assert.InRange(read.GetPixels().GetPixel(3, 3).ToColor()!.R, 990, 1010);
     }
@@ -107,7 +124,9 @@ public sealed class PsdWriterTests
         using var stream = new MemoryStream();
         var notes = PsdWriter.Write(document, stream);
         Assert.Contains(notes, n => n.Layer == "Styled" && n.Message.Contains("styles"));
-        Assert.Contains(notes, n => n.Layer == "Styled" && n.Message.Contains("Fill opacity"));
+        var parsed = PsdDocumentBuilder.Build(PsdReader.Read(stream.ToArray(), 200, "round trip"), 200);
+        using var reopened = parsed.Snapshot().ToDocument();
+        Assert.Equal(128 / 255d, Assert.Single(reopened.Layers).FillOpacity, 6);
         Assert.All(Enum.GetValues<LayerBlendMode>(), mode => Assert.NotNull(PsdWriter.Key(mode)));
     }
 

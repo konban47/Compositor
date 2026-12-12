@@ -1,40 +1,40 @@
 {
   "upstream": "https://github.com/robbietilton/Compositor",
-  "commit": "02e53989dc499d749d83f33023ff249de1c7b4eb",
+  "commit": "4ffa04028b776874ca5fbce546d8237c5c20fad0",
   "license": "MIT, copyright 2026 Wonder Assembly LLC",
   "hashEncoding": "UTF-8 with LF line endings",
   "files": [
     {
       "path": "Compositor/UI/BrushControls.swift",
-      "sha256": "c2720904a739944d63ec2ed5bdea6056394f96cf5719dcce69492fbcde359680"
+      "sha256": "df70b9fc9115faab11fe85cb35a84f0a390f6c0eb1b8cda4c10acb5bd2f3f8e7"
     },
     {
       "path": "Compositor/UI/GradientControls.swift",
-      "sha256": "7c45e115661aa0b5c2998e10e44294d4a128dbe1ca71e66db9e66e268ff63e27"
+      "sha256": "be30c7f07b858cfef5aa4ec5c6b5d65d75a4e73dc2eaaac84781d0ce7ec91d30"
     },
     {
       "path": "Compositor/UI/LassoControls.swift",
-      "sha256": "5c9a7134441195f8e79e66ff462ab16ef2e959f1a3c21940cfa861316fb1bdc3"
+      "sha256": "b655135ae1a9c982729efac5f0488b4a1455b90bd0bc3f8c1cfc5bdb04b45ea1"
     },
     {
       "path": "Compositor/ContentView.swift",
-      "sha256": "efda265e01c6955c51faa5a550ed8608d672edb3c935c3e3c6f48c20dad9198a"
+      "sha256": "2b9be4fb8d0f95c2481facfd19453abb308397dd7a0916aa5576ae8e8298c13d"
     },
     {
       "path": "Compositor/UI/ToolHeaderStyle.swift",
-      "sha256": "8d4355a54a7988bff3ba9c55d78978748db99243df998253fb414c65f1b0ee7e"
+      "sha256": "0f85e96ff33e5bcbacac1e91b6c79de41f23d2c071b45a7b8bbb6e76fb31e9f4"
     },
     {
       "path": "Compositor/Document/EditorSession.swift",
-      "sha256": "4c9f0025fac5085f0e2250b73e4d4dbfb480a4131340c9e056417a108d893b9f"
+      "sha256": "d14f58f2d93e556c92d032a5d8c6b58319365f621d94a70e0413e3a8dc4d3561"
     },
     {
       "path": "Compositor/UI/ColorPaletteControls.swift",
-      "sha256": "f937a16650c10fcb10ac4d2df9405ee73ee56003afdcbcd3c40a09f80efeb8dc"
+      "sha256": "e5c1e7b9db0d8a1883d6529843de4f473f1385d8d6df4a6847cd845b03136a46"
     },
     {
       "path": "Compositor/UI/ProjectTabs.swift",
-      "sha256": "12d6758a0c8277827baf24960eae8e8ff15a8bd442da607e003557443f34cf89"
+      "sha256": "eee9ab3fda095c535cc1a2c3ded00cc2a2b30bf5a61cfee43047fec564ef1c14"
     },
     {
       "path": "Compositor/UI/ProjectTabLayout.swift",
@@ -50,23 +50,23 @@
     },
     {
       "path": "Compositor/UI/CameraRawControls.swift",
-      "sha256": "e2736e6aab4b33271c030514f0c8f108b37b74047b07a096647788402efb8aeb"
+      "sha256": "eb890a27f5094c110e6d3f59b47af8f00c64060b28273ef9f3b28c9b297c03a9"
     },
     {
       "path": "Compositor/UI/KeyboardShortcuts.swift",
-      "sha256": "a38364e9ad758512a1ad68ad159c6dd8ad7d6b642699dcd5732d6b8b78efd1bf"
+      "sha256": "f002e3e53cb545dd290d797e3d87ea5ea700db933037c5fc5a16383fd52a7cbf"
     },
     {
       "path": "Compositor/Document/ShapeTool.swift",
-      "sha256": "14d5ddf1fa7b0d95fe1b61dee13ed339fa0bb04031c02231a1358325ba93cd78"
+      "sha256": "304e1e052a234f9b46afb057137f54c4224c4acd51dde4f5748302ad164ceadf"
     },
     {
       "path": "Compositor/UI/ShapeControls.swift",
-      "sha256": "ae91493cc51d2f64725f2a7ce293b6df6887819bdf90bb0da21f00995883ea82"
+      "sha256": "13bd3189271fdcd12658f335f45b49c6989b12a68a3b078500c536a2753b6011"
     },
     {
       "path": "Compositor/UI/NativeLayerList.swift",
-      "sha256": "3a38b7bb45217d7ebfcd5fac3d11e2859dfb3da9524e4e77d3d473c6e66f3470"
+      "sha256": "b7a577411a2943fd260b6fbaf82a3dde3e62705aa6eaad4ccdcf7afcfe9c0239"
     },
     {
       "path": "Compositor/Document/CameraRaw.swift",
@@ -74,11 +74,11 @@
     },
     {
       "path": "Compositor/UI/ToolRail.swift",
-      "sha256": "60997dd917b52cab29f04fd8c1555168e3624872211419347dafd2cd2def89b8"
+      "sha256": "27fc494313bdde04b694f9f4d3a646e43bc7de26a2d2abf2cd4356c000909aa9"
     },
     {
       "path": "Compositor/UI/GIFTimeline.swift",
-      "sha256": "1c966e78fac9a98c83951cc11271fb760fdf7b4d49938f24d53f747f38402904"
+      "sha256": "5516808a84f41fd2fa85f18d12d083baf8f1f970adcbe2aa1bbd130e51a8713d"
     },
     {
       "path": "Compositor/Document/GIFAnimation.swift",

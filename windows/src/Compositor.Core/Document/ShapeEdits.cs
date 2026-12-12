@@ -187,6 +187,7 @@ public static class ShapeEdits
             ParentID = active is { IsGroup: true } ? active.ID : active?.ParentID,
             Shape = new LayerShape(style, image),
         };
+        layer.MaskSourceID = LayerPlacement.InheritedClip(document, active);
         document.Layers.Insert(Above(document, active), layer);
         return layer.ID;
     }

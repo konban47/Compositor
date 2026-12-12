@@ -22,8 +22,17 @@ internal sealed partial class ToolOptionsBar
     }
     private void PaintSlider(string group, string title, string action, Func<double> get, Action<double> set, double min = 0, double max = 100)
     { OptionNumber(group, title, get, set, min, max, 58); var drop = PaintingButton(group, action); drop.Content = "⌄"; drop.Width = 22; }
+    private readonly double[] _familyDiameters = [40, 8, 14];
+    private void SwitchFamily(int index)
+    {
+        if ((uint)index >= _familyDiameters.Length || (int)PaintOptions.Family == index) return;
+        _familyDiameters[(int)PaintOptions.Family] = _options.Brush.Diameter;
+        _options.Brush = _options.Brush with { Diameter = _familyDiameters[index], Painting = PaintOptions with { Family = (PaintTipFamily)index } };
+    }
     private void BuildPaintingOptions()
     {
+        OptionChoice("paintFamily", "Brush type:", ["Round", "Ink Pen", "Graphite"], () => (int)PaintOptions.Family, SwitchFamily, 100);
+        OptionCheck("paintSmoothEdge", "Anti-alias", () => PaintOptions.Antialias, v => SetPaint(p => p with { Antialias = v }));
         var tip = PaintingButton("paintTip", "Brush Tip Presets"); tip.Width = 58;
         _optionRefreshers.Add(() => tip.Content = new BrushTipPreview(_options.Brush.Diameter) { Width = 42, Height = 26 });
         PaintingButton("paintSettings", "Brush Settings", "Brush");
@@ -56,7 +65,7 @@ internal sealed partial class ToolOptionsBar
         PaintingButton("paintSymmetry", "Paint Symmetry", "symmetry");
         BuildStampEraserOptions();
         // A shared order keeps each tool's visible controls in the same order as its brush workflow.
-        foreach (var name in new[] { "paintTip", "paintSettings", "paintCloneSource", "paintBlend", "paintStampBlend", "paintArtBlend", "paintEraseMode", "paintReplace", "paintOpacity", "paintMixer", "paintFlow", "paintAirbrush", "paintSmooth", "paintArt", "paintSampling", "paintLimits", "paintTolerance", "paintAntialias", "paintAngle", "paintClone", "paintPattern", "paintEraseHistory", "paintProtect", "paintPencil", "paintMixerAll", "paintPressure", "paintSymmetry", "paintMagic" })
+        foreach (var name in new[] { "paintFamily", "paintTip", "paintSettings", "paintSmoothEdge", "paintCloneSource", "paintBlend", "paintStampBlend", "paintArtBlend", "paintEraseMode", "paintReplace", "paintOpacity", "paintMixer", "paintFlow", "paintAirbrush", "paintSmooth", "paintArt", "paintSampling", "paintLimits", "paintTolerance", "paintAntialias", "paintAngle", "paintClone", "paintPattern", "paintEraseHistory", "paintProtect", "paintPencil", "paintMixerAll", "paintPressure", "paintSymmetry", "paintMagic" })
             if (_named.TryGetValue(name, out var controls)) foreach (var control in controls) { _cells.Children.Remove(control); _cells.Children.Add(control); }
     }
     internal void SetMixerPreset(int i)
@@ -71,6 +80,9 @@ internal sealed partial class ToolOptionsBar
         var stamp = tool is Tool.Clone or Tool.PatternStamp or Tool.HistoryBrush;
         var sampled = tool is Tool.ColorReplacement or Tool.BackgroundEraser;
         foreach (var group in new[] { "paintTip", "paintAngle", "paintPressure" }) On(group, paint);
+        var freehand = tool == Tool.Brush || tool == Tool.Eraser && PaintOptions.EraserMode == 0;
+        On("paintFamily", freehand);
+        On("paintSmoothEdge", freehand);
         On("paintSettings", paint && !sampled);
         On("paintBlend", tool is Tool.Brush or Tool.Pencil); On("paintStampBlend", stamp); On("paintArtBlend", tool == Tool.ArtHistory);
         On("paintOpacity", tool is Tool.Brush or Tool.Pencil or Tool.Eraser or Tool.ArtHistory || stamp);

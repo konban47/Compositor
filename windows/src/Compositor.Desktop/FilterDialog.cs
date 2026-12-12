@@ -1,6 +1,7 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
+using Avalonia.VisualTree;
 using Avalonia.Media;
 using Compositor.Core.Document;
 
@@ -11,7 +12,7 @@ namespace Compositor.Desktop;
 /// one short group of amounts, and Apply runs it over the selected layer's pixels. Avalonia ships no such
 /// dialog, so this is one.
 /// </summary>
-internal sealed class FilterDialog : DialogWindow
+internal sealed partial class FilterDialog : DialogWindow
 {
     protected override bool SharesEditPosition => true;
     /// <summary>
@@ -35,6 +36,37 @@ internal sealed class FilterDialog : DialogWindow
     /// </summary>
     private readonly FilterSettings _amounts;
     private FilterSettings? _result;
+    private readonly PanelHistory<Draft> _history;
+    private bool _batching;
+    private sealed record Draft(double[] Values, int[] Choices, bool[] Checks, (double, double, double)[] Colors, int Lights)
+    {
+        internal bool Same(Draft other) => Lights == other.Lights && Values.SequenceEqual(other.Values) &&
+            Choices.SequenceEqual(other.Choices) && Checks.SequenceEqual(other.Checks) && Colors.SequenceEqual(other.Colors);
+    }
+    private Draft CaptureDraft() => new([.. _rows.Select(r => r.Slider.Value)], [.. _choices.Select(r => r.Box.SelectedIndex)],
+        [.. _checks.Select(r => r.Box.IsChecked == true)], [.. _swatches.Select(r => r.Swatch.Colour)], _rimCount);
+    private void RestoreDraft(Draft draft) => Batch(() =>
+    {
+        for (var i = 0; i < _rows.Count; i++) _rows[i].Slider.Value = draft.Values[i];
+        for (var i = 0; i < _choices.Count; i++) _choices[i].Box.SelectedIndex = draft.Choices[i];
+        for (var i = 0; i < _checks.Count; i++) _checks[i].Box.IsChecked = draft.Checks[i];
+        for (var i = 0; i < _swatches.Count; i++) _swatches[i].Swatch.Colour = draft.Colors[i];
+        _rimCount = draft.Lights; ShowLights();
+    });
+    private void Batch(Action edit)
+    {
+        _batching = true;
+        try { edit(); }
+        finally { _batching = false; }
+        Changed();
+    }
+    private void Changed()
+    {
+        if (_batching) return;
+        _history?.Changed();
+        var settings = Current(); // Also updates which lens controls are shown.
+        Preview?.Invoke(_preview.IsChecked == true ? settings : null);
+    }
 
     private FilterDialog(FilterKind kind, FilterSettings start)
     {
@@ -57,7 +89,7 @@ internal sealed class FilterDialog : DialogWindow
             FilterKind.VolumetricLight => "Volumetric Light",
             _ => "Lens Correction",
         });
-        Width = 420;
+        Width = 470;
         Height = 360;
         CanResize = true;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
@@ -229,6 +261,18 @@ internal sealed class FilterDialog : DialogWindow
                 break;
         }
 
+        if (kind is FilterKind.VolumetricLight or FilterKind.RgbSplit or FilterKind.ProgressiveBlur)
+        {
+            var place = new Button
+            {
+                Content = Localize.Text(kind == FilterKind.ProgressiveBlur ? "Draw line on canvas…" : "Place center on canvas…"),
+                HorizontalAlignment = HorizontalAlignment.Left, Tag = "place-on-canvas"
+            };
+            ToolTip.SetTip(place, Localize.Text("Click or drag on the canvas. Press Esc to cancel."));
+            place.Click += async (_, _) => await PlaceOnCanvas();
+            group.Children.Add(place);
+        }
+        _kind = kind;
         var ok = new Button
         {
             Content = Localize.Text("Apply"),
@@ -272,7 +316,7 @@ internal sealed class FilterDialog : DialogWindow
         };
         ok.Click += (_, _) => Accept();
         cancel.Click += (_, _) => Close();
-        reset.Click += (_, _) => Restore();
+        reset.Click += (_, _) => Batch(Restore);
         _preview.IsCheckedChanged += (_, _) => Preview?.Invoke(_preview.IsChecked == true ? Current() : null);
         var buttons = new StackPanel
         {
@@ -300,6 +344,7 @@ internal sealed class FilterDialog : DialogWindow
         group.Children.Add(buttons);
 
         Content = new ScrollViewer { Content = group };
+        _history = new(this, CaptureDraft, RestoreDraft, (a, b) => a.Same(b));
     }
 
     /// <summary>
@@ -362,7 +407,8 @@ internal sealed class FilterDialog : DialogWindow
     }
 
     /// <summary>A light from the side across from the ones there, in a color that sets them off.</summary>
-    internal void AddLight()
+    internal void AddLight() => Batch(AddLightCore);
+    private void AddLightCore()
     {
         if (_rimCount >= RimLightSettings.MaximumLights) return;
         var next = Current().RimLight.NextLight;
@@ -372,11 +418,11 @@ internal sealed class FilterDialog : DialogWindow
         swatch.Colour = (next.Red, next.Green, next.Blue);
         _rimCount++;
         ShowLights();
-        Preview?.Invoke(_preview.IsChecked == true ? Current() : null);
     }
 
     /// <summary>The light in <paramref name="slot"/> taken away, the ones after it moved up.</summary>
-    internal void RemoveLight(int slot)
+    internal void RemoveLight(int slot) => Batch(() => RemoveLightCore(slot));
+    private void RemoveLightCore(int slot)
     {
         if (_rimCount <= 1 || slot >= _rimCount) return;
         for (var k = slot; k < _rimCount - 1; k++)
@@ -387,7 +433,6 @@ internal sealed class FilterDialog : DialogWindow
         }
         _rimCount--;
         ShowLights();
-        Preview?.Invoke(_preview.IsChecked == true ? Current() : null);
     }
 
     /// <summary>A box that follows the setting it belongs to, and what it started as for Reset.</summary>
@@ -395,35 +440,31 @@ internal sealed class FilterDialog : DialogWindow
     {
         var box = new CheckBox { Content = Localize.Text(label), IsChecked = value, FontSize = 12, Foreground = Skin.LabelBrush };
         parent.Children.Add(box);
-        box.IsCheckedChanged += (_, _) => Preview?.Invoke(_preview.IsChecked == true ? Current() : null);
+        box.IsCheckedChanged += (_, _) => Changed();
         _checks.Add((box, set, value));
     }
 
     private void Add(StackPanel parent, string label, double least, double most, double value, double fallback,
         Action<FilterSettings, double> set, string format = "0.#", string? hint = null)
     {
-        var slider = new Slider { Minimum = least, Maximum = most, Value = value, Width = 240 };
+        var slider = new Slider { Tag = label, Minimum = least, Maximum = most, Value = value, SmallChange = NumericSteps.ForRange(most - least) };
         if (hint is not null) ToolTip.SetTip(slider, Localize.Text(hint));
-        var readout = new TextBlock { Text = Localize.Text(""), Width = 44, FontSize = 11, Foreground = Skin.SecondaryBrush, VerticalAlignment = VerticalAlignment.Center };
-        void Show() => readout.Text = slider.Value.ToString(format);
+        var readout = new ValueBox(least, most, value, format, tag: label + " value") { Width = 78 };
+        var syncing = false;
+        readout.ValueChanged += () => { if (!syncing) slider.Value = readout.Value; };
         slider.PropertyChanged += (_, change) =>
         {
             if (change.Property != Slider.ValueProperty) return;
-            Show();
-            Preview?.Invoke(Current());
+            syncing = true;
+            try { readout.Value = slider.Value; }
+            finally { syncing = false; }
+            Changed();
         };
-        Show();
-        parent.Children.Add(new StackPanel
-        {
-            Orientation = Orientation.Horizontal,
-            Spacing = 8,
-            Children =
-            {
-                new TextBlock { Text = Localize.Text(label), Width = 130, FontSize = 12, Foreground = Skin.LabelBrush, VerticalAlignment = VerticalAlignment.Center },
-                slider,
-                readout,
-            },
-        });
+        var row = new Grid { ColumnDefinitions = new("130,*,Auto"), ColumnSpacing = 8 };
+        row.Children.Add(new TextBlock { Text = Localize.Text(label), FontSize = 12, Foreground = Skin.LabelBrush, VerticalAlignment = VerticalAlignment.Center });
+        Grid.SetColumn(slider, 1); row.Children.Add(slider);
+        Grid.SetColumn(readout, 2); row.Children.Add(readout);
+        parent.Children.Add(row);
         _rows.Add((slider, set));
         _fallbacks.Add(fallback);
     }
@@ -438,12 +479,16 @@ internal sealed class FilterDialog : DialogWindow
         Action<FilterSettings, (double Red, double Green, double Blue)> set, string title, string hint)
     {
         var swatch = new ColorSwatch(hint) { Colour = colour };
-        swatch.Click += (_, _) => _ = ColorPickerDialog.Pick(this, title, swatch.Colour, moved =>
+        swatch.Click += async (_, _) =>
         {
-            swatch.Colour = moved;
-            set(_amounts, moved);
-            Preview?.Invoke(Current());
-        });
+            _history.Begin();
+            try { await ColorPickerDialog.Pick(this, title, swatch.Colour, moved =>
+            {
+                swatch.Colour = moved;
+                Changed();
+            }); }
+            finally { _history.End(); }
+        };
         parent.Children.Add(new StackPanel
         {
             Orientation = Orientation.Horizontal,
@@ -462,7 +507,7 @@ internal sealed class FilterDialog : DialogWindow
     {
         group.Children.Add(new TextBlock { Text=Localize.Text(label) });
         var box=new ComboBox { ItemsSource=values.Select(Localize.Text).ToArray(), SelectedIndex=value, HorizontalAlignment=HorizontalAlignment.Stretch };
-        group.Children.Add(box); _choices.Add((box,fallback,set)); box.SelectionChanged+=(_,_)=>Preview?.Invoke(_preview.IsChecked==true ? Current() : null);
+        group.Children.Add(box); _choices.Add((box,fallback,set)); box.SelectionChanged += (_, _) => Changed();
     }
     private void Restore()
     {
@@ -492,6 +537,7 @@ internal sealed class FilterDialog : DialogWindow
 
     private void Accept()
     {
+        foreach (var field in this.GetVisualDescendants().OfType<ValueBox>()) field.Commit();
         _result = Current();
         Close();
     }
@@ -516,6 +562,7 @@ internal sealed class FilterDialog : DialogWindow
         }), TaskScheduler.Default);
         depth.ContinueWith(_ => Avalonia.Threading.Dispatcher.UIThread.Post(() =>
         {
+            if (!IsVisible) return;
             _ok.IsEnabled = _extract.IsEnabled = true; _waiting.IsVisible = false;
             Preview?.Invoke(_preview.IsChecked == true ? Current() : null);
         }), TaskScheduler.Default);
@@ -526,7 +573,7 @@ internal sealed class FilterDialog : DialogWindow
     public static async Task<FilterSettings?> Ask(Window owner, FilterKind kind, FilterSettings start,
         Action<FilterSettings?>? preview = null, Task<bool>? depth = null, Action<FilterSettings>? extractDepth = null, bool forLayer = false)
     {
-        var dialog = new FilterDialog(kind, start) { Preview = preview };
+        var dialog = new FilterDialog(kind, start) { Preview = preview, _forLayer = forLayer };
         // Not for an adjustment layer: its eye in the layers panel shows the picture without it.
         dialog._preview.IsVisible = !forLayer;
         if (depth is not null) dialog.WaitFor(depth);

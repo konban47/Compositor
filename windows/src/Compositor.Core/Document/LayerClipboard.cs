@@ -50,7 +50,13 @@ public sealed class LayerClipboard
             copy.LinkID = layer.LinkID is { } link ? links[link] : null;
             copies.Add(copy); if (root) roots.Add(copy.ID);
         }
-        var index = active is null ? document.Layers.Count : document.Layers.IndexOf(active) + 1;
+        var index = LayerPlacement.Above(document, active);
+        if (LayerPlacement.InheritedClip(document, active) is { } inherited)
+        {
+            if (copies.All(l => !l.IsGroup && l.MaskSourceID is null && l.Adjustment is null))
+                foreach (var copy in copies) copy.MaskSourceID = inherited;
+            else index = document.Layers.FindLastIndex(l => l.MaskSourceID == inherited) + 1;
+        }
         document.Layers.InsertRange(index, copies);
         // Ownership of freshly decoded assets passes to the destination. Later pastes decode independent assets.
         snapshot.Images.Clear(); snapshot.Masks.Clear();

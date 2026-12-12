@@ -93,6 +93,20 @@ public static class LayerEdits
         return true;
     }
 
+    public static bool EyeVisible(CanvasDocument document, ImageLayer layer) => layer.IsVisible &&
+        (layer.MaskSourceID is not { } id || Find(document, id)?.IsVisible != false);
+
+    public static bool ToggleEye(CanvasDocument document, ImageLayer layer)
+    {
+        if (layer.MaskSourceID is { } id && Find(document, id) is { IsVisible: false } hidden)
+        {
+            hidden.IsVisible = true;
+            foreach (var member in document.Layers.Where(l => l.MaskSourceID == id)) member.IsVisible = true;
+            return true;
+        }
+        return SetVisible(document, layer.ID, !layer.IsVisible);
+    }
+
     /// <summary>Shows or hides a layer. Hiding a folder hides everything inside it.</summary>
     public static bool SetVisible(CanvasDocument document, Guid layerID, bool visible)
     {
@@ -202,24 +216,48 @@ public static class LayerEdits
     /// Inserts a copy of a layer, and of everything a folder holds, just above it, with fresh ids and the
     /// same pixels: the copy and the original only part company once one of them is edited.
     /// </summary>
-    public static Guid? Duplicate(CanvasDocument document, Guid layerID)
-    {
-        if (Find(document, layerID) is not { } layer) return null;
-        var inside = document.Descendants(layerID);
-        inside.Add(layerID);
-        if (document.Layers.Count + inside.Count > 10_000) return null;
-        var map = inside.ToDictionary(id => id, _ => Guid.NewGuid());
-        var copies = document.Layers.Where(candidate => inside.Contains(candidate.ID)).Select(original =>
-            original.Copy(
-                map[original.ID],
-                original.ID == layerID ? original.Name + " copy" : original.Name,
-                Remap(original.ParentID),
-                Remap(original.MaskSourceID))).ToList();
-        document.Layers.InsertRange(document.Layers.IndexOf(layer) + 1, copies);
-        return map[layerID];
+    public static Guid? Duplicate(CanvasDocument document, Guid layerID) =>
+        DuplicateSelection(document, [layerID]).TryGetValue(layerID, out var copy) ? copy : null;
 
-        // A reference inside the copy becomes the copy of it; one from outside stays as it was.
-        Guid? Remap(Guid? id) => id is { } found ? map.TryGetValue(found, out var mapped) ? mapped : found : null;
+    /// <summary>Copy each folder or clipping stack once, preserving sibling order and internal links.
+    /// A clipped layer copied by itself stays clipped to the original base.</summary>
+    public static Dictionary<Guid, Guid> DuplicateSelection(CanvasDocument document, IReadOnlyCollection<Guid> ids,
+        double dx = 0, double dy = 0)
+    {
+        if (ids.Count == 0 || !double.IsFinite(dx) || !double.IsFinite(dy)) return [];
+        var roots = ids.ToHashSet();
+        var layers = document.Layers;
+        if (layers.Count(l => roots.Contains(l.ID)) != roots.Count) return [];
+        var inside = new HashSet<Guid>(roots);
+        var dependents = layers.ToLookup(l => l.ParentID);
+        var clips = layers.ToLookup(l => l.MaskSourceID);
+        var queue = new Queue<Guid>(roots);
+        while (queue.TryDequeue(out var id))
+            foreach (var member in dependents[id].Concat(clips[id]))
+                if (inside.Add(member.ID)) queue.Enqueue(member.ID);
+        if (layers.Count + inside.Count > LayerPlacement.MaxLayers) return [];
+        var map = inside.ToDictionary(id => id, _ => Guid.NewGuid());
+        Guid? Remap(Guid? id) => id is { } found ? map.GetValueOrDefault(found, found) : null;
+        var links = layers.Where(l => inside.Contains(l.ID) && l.LinkID.HasValue)
+            .GroupBy(l => l.LinkID!.Value).Where(g => g.Count() > 1).ToDictionary(g => g.Key, _ => Guid.NewGuid());
+        // A clipped child selected without its base must stay next to that base.
+        var insertions = new Dictionary<int, List<ImageLayer>>();
+        var last = layers.FindLastIndex(l => inside.Contains(l.ID));
+        for (var index = 0; index < layers.Count; index++)
+        {
+            var original = layers[index];
+            if (!inside.Contains(original.ID)) continue;
+            var copy = original.Copy(map[original.ID], roots.Contains(original.ID) ? original.Name + " copy" : original.Name,
+                Remap(original.ParentID), Remap(original.MaskSourceID));
+            copy.LinkID = original.LinkID is { } link && links.TryGetValue(link, out var newLink) ? newLink : null;
+            var t = copy.Transform;
+            copy.Transform = t with { X = t.X + dx, Y = t.Y + dy };
+            var position = original.MaskSourceID is { } clip && !inside.Contains(clip) ? index : last;
+            if (!insertions.TryGetValue(position, out var group)) insertions[position] = group = [];
+            group.Add(copy);
+        }
+        foreach (var pair in insertions.OrderByDescending(p => p.Key)) layers.InsertRange(pair.Key + 1, pair.Value);
+        return map;
     }
 
     /// <summary>

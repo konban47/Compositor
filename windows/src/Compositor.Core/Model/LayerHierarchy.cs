@@ -26,6 +26,7 @@ public static class LayerHierarchy
             else roots.Add(layer);
         }
 
+        var hidden = layers.Where(l => !l.IsVisible).Select(l => l.ID).ToHashSet();
         var result = new List<Entry>();
         Visit(null, 0, true);
         return result;
@@ -40,7 +41,7 @@ public static class LayerHierarchy
             var ordered = topFirst ? Enumerable.Reverse(siblings) : siblings;
             foreach (var layer in ordered)
             {
-                var effective = visible && layer.IsVisible;
+                var effective = visible && layer.IsVisible && !(layer.MaskSourceID is { } clip && hidden.Contains(clip));
                 result.Add(new Entry(layer, depth, effective));
                 if (layer.IsGroup == true && collapsed?.Contains(layer.ID) != true)
                 {

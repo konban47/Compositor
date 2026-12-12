@@ -1,5 +1,5 @@
 #ifndef AppVersion
-  #define AppVersion "1.6.6.5"
+  #define AppVersion "1.9.3.0"
 #endif
 #ifndef SourceDir
   #error SourceDir must name the self-contained package folder

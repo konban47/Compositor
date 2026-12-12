@@ -9,8 +9,19 @@ public sealed partial class CanvasView
     internal IReadOnlyList<PenSample>? CompletedPenSamples { get; private set; }
     private DispatcherTimer? _brushTimer;
     private SKPoint _brushTarget;
+    private SKPoint? _axisAnchor;
+    private bool? _horizontalAxis;
+    internal SKPoint ConstrainPaintPoint(SKPoint point, bool shift)
+    {
+        if (!shift) { _axisAnchor = null; _horizontalAxis = null; return point; }
+        var anchor = _axisAnchor ??= _stroke.Count > 0 ? _stroke[^1] : point;
+        if (_horizontalAxis is null && SKPoint.DistanceSquared(anchor, point) >= 9)
+            _horizontalAxis = Math.Abs(point.X - anchor.X) >= Math.Abs(point.Y - anchor.Y);
+        return _horizontalAxis switch { true => new(point.X, anchor.Y), false => new(anchor.X, point.Y), null => anchor };
+    }
     private void StartPaintInput(SKPoint point)
     {
+        _axisAnchor = null; _horizontalAxis = null;
         _penSamples.Clear(); _penSamples.Add(CurrentPenSample); _brushTarget = point;
         _brushTimer ??= new DispatcherTimer(TimeSpan.FromMilliseconds(33), DispatcherPriority.Input, (_, _) => TickPaintInput());
         if (Brush.Painting is not null) _brushTimer.Start();

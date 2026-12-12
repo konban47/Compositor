@@ -2,24 +2,27 @@
 
 面向 Windows 10/11 x64 的图像编辑器，图层、蒙版、选区、滤镜工作流与 Photoshop 一致，界面提供简体中文和英文。
 
-当前版本：**1.6.6.5 Preview**（2026-11-12，已合并上游 1.6.6）
+**1.9.3.0 Preview** · 2026-12-12 · Windows x64 源码构建
 
-[下载安装版和免安装版](https://github.com/konban47/Compositor/releases/tag/windows-v1.6.6.5) · [手册目录](windows/docs/README.md) · [操作速查](windows/docs/QUICK-REFERENCE.md) · [本版更新](windows/docs/UPDATES-1.6.6.5.md)
+[Windows 构建与验证](https://github.com/konban47/Compositor/actions/workflows/windows.yml?query=branch%3Awindows-port) · [已发布版本](https://github.com/konban47/Compositor/releases) · [手册目录](windows/docs/README.md) · [操作速查](windows/docs/QUICK-REFERENCE.md) · [本版更新](windows/docs/UPDATES-1.9.3.0.md)
 
 ## 本版更新
 
-- **新建文档按截图重做**：顶部为最近使用项、已保存、照片、打印、图稿和插图、Web、移动设备、胶片和视频；预设卡片、按名称搜索；右侧预设详细信息含名称与存储预设、宽高与单位、方向、画板、分辨率、颜色模式与位深度、背景内容与色块，高级选项含颜色配置文件和像素长宽比。最近使用的尺寸和已存储的预设保存在设置目录。
-- **图像 → 模式**：新建、拖入或打开的文档都会勾选当前模式和位深度并可切换；多图层文档切换模式时按 Photoshop 询问“合并／取消／不合并”，位图、索引、双色调、多通道询问拼合；转换到 CMYK 时把超出印刷色域的颜色压回色域。
-- **智能滤镜**：对智能对象使用滤镜成为可编辑的智能滤镜。缩略图右下角显示智能对象标志，图层右侧依次显示智能滤镜标志、fx 和展开／收起箭头；下方列出“智能滤镜”行和各滤镜（最新的在上），双击滤镜重新编辑，双击右侧图标编辑混合选项，右键菜单与截图一致。项目格式升级到 Windows v36。
-- **Alt 单击创建剪贴蒙版**：按住 Alt 把指针移到两个图层的分界线，指针变为剪贴光标，单击即把上方图层剪贴到下方图层，再次单击释放。
-- **测量记录**：“图像 → 分析 → 记录测量”与“窗口 → 测量记录”打开同一个浮动面板。通道面板底部四个按钮改为右对齐。
+已合并上游 [Compositor 1.9.3](https://github.com/robbietilton/Compositor/releases/tag/v1.9.3) 的源码和文档，基线为 [4ffa040](https://github.com/robbietilton/Compositor/commit/4ffa04028b776874ca5fbce546d8237c5c20fad0)。Windows 保留独立的界面、渲染和工程格式扩展。
 
-上一版（1.6.6.4）的图像菜单与调整对话框见[1.6.6.4 更新](windows/docs/UPDATES-1.6.6.4.md)。
+- 滤镜和色相／饱和度面板支持独立撤销与重做。数值框可用 ↑、↓ 微调，按住 Shift 以十倍步长调整。
+- 在画布上直接定位体积光、RGB 分离中心或绘制渐进模糊线。Shift 绘画松开时保留锁定方向。
+- 画笔增加墨水笔、石墨和抗锯齿开关。移动工具按 Alt 加方向键可复制并移位，剪贴组随底层复制。
+- “导出为”新增 WebP 与分层 PSD。支持读取 16 位 RGB PSD／PSB，并保留独立的图层填充和不透明度。
+
+[功能范围与限制](windows/docs/UPDATES-1.9.3.0.md) · [上一版更新](windows/docs/UPDATES-1.6.6.5.md)
 
 ## 安装
 
-- **安装版**：运行 `Compositor-Windows-1.6.6.5-x64-setup.exe`，按中文或英文向导安装。
-- **免安装版**：完整解压 `Compositor-Windows-1.6.6.5-x64-portable.zip`，运行 `Compositor.exe`。
+在上方构建页面选择对应提交，成功打包后下载 `Compositor-Windows-x64` 构建产物，或按[源码构建说明](#从源码构建)在本机生成。正式上传的版本以 GitHub Releases 为准。
+
+- **安装版**：运行 `Compositor-Windows-1.9.3.0-x64-setup.exe`，按中文或英文向导安装。
+- **免安装版**：完整解压 `Compositor-Windows-1.9.3.0-x64-portable.zip`，运行 `Compositor.exe`。
 - 两种发行包都自带 .NET 运行时。免安装版如缺少 Visual C++ x64 运行库，可运行随包的 `redist/vc_redist.x64.exe`。
 - 中文系统默认使用简体中文，可在“帮助 → 语言”切换，下次启动生效。
 

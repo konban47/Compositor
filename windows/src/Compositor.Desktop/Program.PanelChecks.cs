@@ -119,6 +119,15 @@ public sealed partial class MainWindow
         exportButton.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
         Check(export.Result?.Bytes.AsSpan().StartsWith(new byte[] {137,80,78,71}) == true, "Export dialog result is not PNG.");
         SelectLayerRow(first.ID);
+        var layered = new ExportAsDialog(document, ExportFormat.Psd);
+        layered.Show(this);
+        var layeredRender = layered.RenderPreview();
+        deadline = DateTime.UtcNow.AddSeconds(30);
+        while (!layeredRender.IsCompleted && DateTime.UtcNow < deadline) { Dispatcher.UIThread.RunJobs(); Thread.Sleep(5); }
+        var savePsd = layered.GetVisualDescendants().OfType<Button>().Single(button => button.Content?.ToString() == Localize.Text("Export"));
+        Check(savePsd.IsEnabled && layered.ExtraSizes.Count == 0, "PSD export should use the original size.");
+        savePsd.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        Check(layered.Result?.Options.Format == ExportFormat.Psd && layered.Result?.Options.Width == document.Width, "PSD export settings were lost.");
         var filtering = ApplyFilter(FilterKind.Scanlines);
         var scanlines = OwnedWindows.OfType<FilterDialog>().Single(); scanlines.UpdateLayout(); Dispatcher.UIThread.RunJobs();
         using (var frame = scanlines.CaptureRenderedFrame()) frame!.Save(Path.ChangeExtension(output, "scanlines.png"), new PngBitmapEncoderOptions());

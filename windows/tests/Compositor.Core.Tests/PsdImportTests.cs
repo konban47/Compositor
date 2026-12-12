@@ -18,6 +18,34 @@ public partial class PsdImportTests : IDisposable
 
     public PsdImportTests() => Directory.CreateDirectory(_root);
 
+    [Fact]
+    public void EffectsKeepIndependentVisibilityAndGlobalAngle()
+    {
+        var color = new Dictionary<string, object?> { ["Rd  "] = 255d, ["Grn "] = 51d, ["Bl  "] = 0d };
+        var shadow = new Dictionary<string, object?> { ["Clr "] = color, ["uglg"] = true, ["Opct"] = 35d, ["blur"] = 18d };
+        var stroke = new Dictionary<string, object?> { ["Clr "] = color, ["enab"] = false, ["Styl"] = "InsF", ["Sz  "] = 6d };
+        var notes = new List<string>();
+        var fx = PsdEffects.Convert(new() { ["DrSh"] = shadow, ["FrFX"] = stroke, ["masterFXSwitch"] = false }, 75, notes);
+        Assert.Empty(notes);
+        Assert.False(fx!.Enabled);
+        Assert.True(fx.Stroke!.Inside);
+        Assert.False(fx.Stroke.Enabled);
+        Assert.Equal(.35, fx.Shadow!.Opacity);
+        Assert.Equal(75, fx.Shadow.Angle);
+        Assert.Equal(.2, fx.Shadow.Green);
+    }
+
+    [Fact]
+    public void ZipPredictionUsesSixteenBitDifferencesAndRestartsAtEveryRow()
+    {
+        using var packed = new MemoryStream();
+        using (var zip = new System.IO.Compression.ZLibStream(packed, System.IO.Compression.CompressionLevel.Fastest, true))
+            zip.Write(new byte[] { 0x11, 0xff, 0, 1, 0, 1, 0xff, 0xff });
+        packed.Position = 0;
+        var plane = PsdChannelCoder.Decode(3, 4, 2, new PsdFileCursor(packed, default), packed.Length, false, null, 16);
+        Assert.Equal(new byte[] { 0x11, 0xff, 0x12, 0, 0, 1, 0, 0 }, plane);
+    }
+
     public void Dispose()
     {
         try
@@ -105,11 +133,12 @@ public partial class PsdImportTests : IDisposable
         // A folder is pass-through, so its unsupported blend mode becomes Normal and is reported.
         Assert.Equal(LayerBlendMode.Normal, folder.BlendModeValue);
 
-        // Linear Dodge is Compositor's "Linear Dodge (Add)"; the fill opacity multiplies into the opacity.
+        // Linear Dodge is Compositor's "Linear Dodge (Add)"; Fill remains independently editable.
         var hidden = manifest.Layers[4];
         Assert.Equal(LayerBlendMode.LinearDodgeAdd, hidden.BlendModeValue);
         Assert.False(hidden.IsVisible);
-        Assert.Equal(128 / 255.0, hidden.OpacityValue, 6);
+        Assert.Equal(1, hidden.OpacityValue);
+        Assert.Equal(128 / 255.0, hidden.FillOpacity!.Value, 6);
 
         Assert.Single(import.Notes);
         Assert.Equal(new[] { "Folder 1" }, import.Notes.Select(note => note.Layer).ToList());
@@ -189,10 +218,10 @@ public partial class PsdImportTests : IDisposable
     }
 
     [Theory]
-    [InlineData(22, 16, "8-bit")]     // 16 bits per channel
+    [InlineData(22, 32, "8-bit")]     // 32 bits per channel
     [InlineData(25, 4, "8-bit")]      // CMYK
     [InlineData(4, 3, "format version")]
-    public void AFileThatIsNotEightBitRgbIsRefused(int offset, byte value, string expected)
+    public void UnsupportedDepthModeOrVersionIsRefused(int offset, byte value, string expected)
     {
         var bytes = FlattenedFile(1);
         bytes[offset] = 0;

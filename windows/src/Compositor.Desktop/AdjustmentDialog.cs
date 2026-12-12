@@ -31,6 +31,7 @@ internal sealed class AdjustmentDialog : DialogWindow
     private Action? _refresh;
     private LayerAdjustment? _result;
     private bool _loading;
+    private PanelHistory<HueSaturationSettings>? _hueHistory;
     private double[][]? _histograms;
 
     /// <summary>Asks for the picture to be shown with these settings as they stand.</summary>
@@ -77,7 +78,11 @@ internal sealed class AdjustmentDialog : DialogWindow
 
     /// <summary>The settings moved: the preset list reads Custom and the picture is shown with them.</summary>
     private void Changed() { if (_loading) return; _presets?.MarkCustom(); ShowPreview(); }
-    private void ShowPreview() => Preview?.Invoke(_previewBox.IsChecked == true ? Clone(_work) : _start);
+    private void ShowPreview()
+    {
+        _hueHistory?.Changed();
+        Preview?.Invoke(_previewBox.IsChecked == true ? Clone(_work) : _start);
+    }
     private void Reload(Action load) { _loading = true; try { load(); _refresh?.Invoke(); } finally { _loading = false; } ShowPreview(); }
 
     /// <summary>The layer's own histograms (composite, red, green, blue), from the picture the dialog was given.</summary>
@@ -405,7 +410,7 @@ internal sealed class AdjustmentDialog : DialogWindow
         before.Background = AdjustmentKit.Track(Colors.Cyan, Colors.Blue, Colors.Magenta, Colors.Red, Colors.Yellow, Colors.Lime, Colors.Cyan);
         void Values() { if (syncing) return; settings.Set(hue.Value, saturation.Value, lightness.Value); DrawAfter(); Changed(); }
         hue.Changed += Values; saturation.Changed += Values; lightness.Changed += Values;
-        dots.Selected += index => { settings.Range = HueBand.Ranges[index]; Fill(); };
+        dots.Selected += index => { settings.Range = HueBand.Ranges[index]; Fill(); _hueHistory?.Changed(); };
         colorize.IsCheckedChanged += (_, _) =>
         {
             if (syncing) return; settings.Colorize = colorize.IsChecked == true;
@@ -415,6 +420,18 @@ internal sealed class AdjustmentDialog : DialogWindow
         invert.IsCheckedChanged += (_, _) => { if (syncing) return; settings.InvertRange = invert.IsChecked == true; DrawAfter(); Changed(); };
         _refresh = () => { settings = _work.HsvSettings ??= _work.ResolvedHSV; dots.Index = HueBand.Ranges.IndexOf(settings.Range); Fill(); };
         Fill();
+        static HueSaturationSettings Copy(HueSaturationSettings value) =>
+            JsonSerializer.Deserialize<HueSaturationSettings>(JsonSerializer.Serialize(value, ManifestJson.Options), ManifestJson.Options)!;
+        _hueHistory = new(this, () => Copy(settings), state =>
+        {
+            Reload(() => _work.HsvSettings = Copy(state));
+            _presets?.MarkCustom();
+        }, (a, b) =>
+        {
+            // Range selection is navigation. Only actual color edits enter the undo list.
+            var previous = Copy(a); previous.Range = b.Range;
+            return JsonSerializer.Serialize(previous, ManifestJson.Options) == JsonSerializer.Serialize(b, ManifestJson.Options);
+        });
         _presets = new PresetBar(this, "Hue Saturation", 'E', AdjustmentPresets.HueSaturationList, () =>
         {
             var values = new Dictionary<string, double> { ["Colorize"] = settings.Colorize ? 1 : 0 };

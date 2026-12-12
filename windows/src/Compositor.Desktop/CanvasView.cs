@@ -737,7 +737,7 @@ public sealed partial class CanvasView : Control
             _drawingScene = true;
             try { using (context.PushTransform(ViewRotation)) { DrawGrid(context, document); DrawPixelGrid(context, document); if (ShowsGuides) DrawGuides(context, document); EditingOverlay?.Invoke(context, ToScreen); } }
             finally { _drawingScene = false; }
-            DrawNavigator(context); DrawToolCursor(context); return;
+            DrawNavigator(context); if (!PlacingFilter) DrawToolCursor(context); return;
         }
 
         UpdateDisplayScene(document);
@@ -783,7 +783,7 @@ public sealed partial class CanvasView : Control
         if (_toolZoomStart is { } zoomStart && _toolZoomMoved && !ScrubbyZoom) context.DrawRectangle(null, Skin.TransformPen, new Rect(zoomStart, _toolZoomLast));
         DrawSampleRing(context);
         DrawNavigator(context);
-        DrawToolCursor(context);
+        if (!PlacingFilter) DrawToolCursor(context);
     }
 
     /// <summary>The pixels a drag is carrying, drawn where the pointer has put them.</summary>
@@ -1209,7 +1209,8 @@ public sealed partial class CanvasView : Control
         static string Size(double width, double height) => $"{Math.Round(width):0} × {Math.Round(height):0} px";
         static SKPoint Farthest(SKRect box, SKPoint anchor) => new[] { new SKPoint(box.Left, box.Top), new SKPoint(box.Right, box.Top), new SKPoint(box.Left, box.Bottom), new SKPoint(box.Right, box.Bottom) }
             .MaxBy(p => SKPoint.DistanceSquared(p, anchor));
-        if (_transformDragging && _handle is { } handle && handle != TransformHandle.Rotate && TransformBox is { } size && _toolPointer is { } pointer) return (Size(size.Width, size.Height), ToDocument(pointer));
+        if (_transformDragging && _handle is { } handle && TransformBox is { } size && _toolPointer is { } pointer)
+            return (handle == TransformHandle.Rotate ? $"{size.Rotation:0.#}°" : Size(size.Width, size.Height), ToDocument(pointer));
         if (_shaping)
         {
             if (ShapeKind == Format.ShapeKind.Line) return ($"{Math.Round(SKPoint.Distance(_shapeAnchor, _shapeEnd)):0} px", _shapeEnd);
@@ -1547,6 +1548,7 @@ public sealed partial class CanvasView : Control
     /// is what the ruler strips use to turn a point on themselves into a guide's position.</summary>
     internal SKPoint InDocument(Point inView) => ToDocument(inView);
 
+    internal bool PlacingFilter { get; set; }
     internal SKPoint ToDocument(Point screen)
     {
         var point = Unrotate(screen);
@@ -1946,7 +1948,7 @@ public sealed partial class CanvasView : Control
         }
         if (_painting)
         {
-            _brushTarget = ToDocument(now);
+            _brushTarget = ConstrainPaintPoint(ToDocument(now), e.KeyModifiers.HasFlag(KeyModifiers.Shift));
             var point = Smoothed(_brushTarget);
             // Samples arrive thick and fast; only a real move is worth another dab.
             if (_stroke.Count == 0 || Math.Abs(point.X - _stroke[^1].X) + Math.Abs(point.Y - _stroke[^1].Y) >= 0.5f)
@@ -2127,6 +2129,11 @@ public sealed partial class CanvasView : Control
         }
         if (_painting)
         {
+            if (_axisAnchor is not null || e.KeyModifiers.HasFlag(KeyModifiers.Shift))
+            {
+                _brushTarget = ConstrainPaintPoint(ToDocument(e.GetPosition(this)), true);
+                if (SKPoint.DistanceSquared(_stroke[^1], _brushTarget) > .0625f) AddPaintPoint(_brushTarget);
+            }
             EndPaintInput();
             _painting = false;
             var stroke = _stroke.ToList();

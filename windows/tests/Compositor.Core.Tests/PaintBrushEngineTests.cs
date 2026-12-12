@@ -14,6 +14,31 @@ public sealed class PaintBrushEngineTests
     private static BrushSettings Brush(PaintBrushOptions? p = null) => new(Diameter: 12, Red: 1, Painting: p ?? new PaintBrushOptions(), Seed: 43);
     private static SKColor At(ImageLayer layer, int x = 32, int y = 32) => layer.Asset!.Image.GetPixel(x, y);
     private static bool Paint(CanvasDocument doc, ImageLayer layer, BrushSettings brush, params SKPoint[] points) => BrushEdits.Paint(doc, layer.ID, points.Length == 0 ? [new SKPoint(32.5f, 32.5f)] : points, brush);
+    [Fact]
+    public void PenTapersAtBothEndsAndGraphiteLeavesStableGrain()
+    {
+        var pen = Brush(new() { Family = PaintTipFamily.Pen });
+        var path = new SKPoint[] { new(4, 32), new(60, 32) };
+        var tips = BrushDabs.Generate(path, pen).ToArray();
+        Assert.True(tips.First().Radius < 2 && tips.Last().Radius < 3 && tips.Max(d => d.Radius) > 5);
+        using var doc = Make(SKColors.Transparent, out var layer);
+        var graphite = Brush(new() { Family = PaintTipFamily.Graphite });
+        Assert.True(Paint(doc, layer, graphite, path));
+        var sample = Enumerable.Range(12, 40).Select(x => At(layer, x).Alpha).ToArray();
+        Assert.True(sample.Distinct().Count() > 4);
+        using var again = Make(SKColors.Transparent, out var copy);
+        Assert.True(Paint(again, copy, graphite, path));
+        Assert.Equal(sample, Enumerable.Range(12, 40).Select(x => At(copy, x).Alpha));
+    }
+
+    [Fact]
+    public void NonAntialiasedBrushUsesHardCoverage()
+    {
+        using var doc = Make(SKColors.Transparent, out var layer);
+        Assert.True(Paint(doc, layer, Brush(new() { Antialias = false }) with { Hardness = 0 }));
+        Assert.All(Enumerable.Range(20, 24), x => Assert.True(At(layer, x).Alpha is 0 or 255));
+    }
+
     public static IEnumerable<object[]> Blends() => Enum.GetValues<PaintBlend>().Select(m => new object[] { m });
     [Theory, MemberData(nameof(Blends))]
     public void AllBlendsAreFiniteAndZeroOpacityPreservesOriginal(PaintBlend mode)

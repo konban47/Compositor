@@ -28,6 +28,7 @@ public sealed class TextSession
     }
 
     /// <summary>The layer the words are on, once they have one: a session with no characters has no layer.</summary>
+    public Guid? InsertAbove { get; set; }
     public Guid? LayerID { get; private set; }
 
     /// <summary>What has been typed so far.</summary>
@@ -286,7 +287,7 @@ public sealed class TextSession
             return TextEdits.SetStyle(document, id, _style);
         }
         if (_style.Content.Length == 0) return true;
-        LayerID = TextEdits.Add(document, _style, _origin);
+        LayerID = TextEdits.Add(document, _style, _origin, InsertAbove);
         return LayerID is not null;
     }
 

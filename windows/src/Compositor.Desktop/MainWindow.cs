@@ -506,6 +506,7 @@ public sealed partial class MainWindow : Window
         // The shortcuts are delivered from here and nowhere else: no menu row carries a HotKey, because a
         // HotKey works through the window's own key bindings, which a routed handler cannot get in front of —
         // it would either fire twice or fire on a key the table no longer holds. One handler, one table.
+        AddHandler(KeyDownEvent, NumericSteps.StepField, Avalonia.Interactivity.RoutingStrategies.Tunnel);
         AddHandler(KeyDownEvent, KeyPressed, RoutingStrategies.Tunnel);
         AddHandler(KeyUpEvent, KeyLetGo, RoutingStrategies.Tunnel);
         Say("File ▸ New Project… for a blank canvas, or File ▸ Open project folder… to load a .comp");
@@ -1165,6 +1166,8 @@ public sealed partial class MainWindow : Window
                      ("Left", -1.0, 0.0), ("Right", 1.0, 0.0), ("Up", 0.0, -1.0), ("Down", 0.0, 1.0),
                  })
         {
+            When($"Duplicate and Nudge {direction} 1 px", () => DuplicateAndNudge(dx, dy), Shortcuts.Canvas);
+            When($"Duplicate and Nudge {direction} 10 px", () => DuplicateAndNudge(dx * 10, dy * 10), Shortcuts.Canvas);
             When($"Nudge {direction} 1 px", () => Nudge(dx, dy), Shortcuts.Canvas);
             When($"Nudge {direction} 10 px", () => Nudge(dx * 10, dy * 10), Shortcuts.Canvas);
             When($"Move selected pixels {direction} 1 px", () => MovePixels(dx, dy), Shortcuts.Canvas);
@@ -1194,6 +1197,18 @@ public sealed partial class MainWindow : Window
     /// selection tool and something selected it moves the selection, and otherwise, with the Move tool in
     /// hand, it moves the layer.
     /// </summary>
+    private bool DuplicateAndNudge(double dx, double dy)
+    {
+        if (_tool != Tool.Move || _document is not { } document || _open.ActiveAlpha is not null) return false;
+        var selected = SelectedLayers;
+        if (selected.Count == 0) return false;
+        Dictionary<Guid, Guid> made = [];
+        if (!Edit("Duplicate Layer", () => (made = LayerEdits.DuplicateSelection(document, selected, dx, dy)).Count != 0)) return false;
+        Reselect(made[selected[0]]);
+        foreach (var id in selected.Skip(1)) SelectLayerRow(made[id], true);
+        return true;
+    }
+
     private bool Nudge(double dx, double dy)
     {
         if (_document is not { } document) return false;
@@ -3027,11 +3042,9 @@ public sealed partial class MainWindow : Window
         if (which.Saving is { } saving) await saving;
         if (which.Recovering is { } recovery) try { await recovery; } catch (Exception error) { Say(error.Message); }
         if (which.Document is null || !which.History.IsModified) return true;
-        var named = which.Path is { } path
-            ? $"{System.IO.Path.GetFileName(path)} has been changed since it was last saved."
-            : "This project has not been saved.";
+        var named = string.Format(Localize.Text("Discard unsaved changes to {0}?"), which.Name);
         return await ConfirmDialog.Ask(this, "Discard unsaved changes?",
-            $"{named} Anything not saved is lost.", "Don't Save", "Cancel");
+            $"{named} {Localize.Text("Anything not saved is lost.")}", "Don't Save", "Cancel");
     }
 
     /// <summary>The explicitly selected layer. Empty selection shows document properties and cannot edit a hidden fallback layer.</summary>
@@ -3321,8 +3334,8 @@ public sealed partial class MainWindow : Window
     {
         if (_document is not { } document || Selected is not { } id) return;
         if (document.Layers.FirstOrDefault(layer => layer.ID == id) is not { } layer) return;
-        var visible = !layer.IsVisible;
-        Edit(visible ? "Show Layer" : "Hide Layer", () => LayerEdits.SetVisible(document, id, visible));
+        var visible = !LayerEdits.EyeVisible(document, layer);
+        Edit(visible ? "Show Layer" : "Hide Layer", () => LayerEdits.ToggleEye(document, layer));
         Reselect(id);
     }
 
@@ -3665,7 +3678,11 @@ public sealed partial class MainWindow : Window
         {
             Hardness = _tool == Tool.Pencil || _tool == Tool.Eraser && PaintingOptions.EraserMode != 0 ? 1 : _options.Brush.Hardness,
             Smoothing = _options.Brush.Smoothing,
-            Painting = PaintingTool ? PaintingOptions with { Pencil = _tool == Tool.Pencil || _tool == Tool.Eraser && PaintingOptions.EraserMode == 1, Symmetry = _tool is Tool.Brush or Tool.Pencil or Tool.Eraser ? PaintingOptions.Symmetry : BrushSymmetry.Off, Blend = _tool == Tool.ArtHistory && PaintingOptions.Blend is not (PaintBlend.Normal or PaintBlend.Darken or PaintBlend.Lighten or PaintBlend.Hue or PaintBlend.Saturation or PaintBlend.Color or PaintBlend.Luminosity) || _tool is Tool.Clone or Tool.PatternStamp or Tool.HistoryBrush && PaintingOptions.Blend == PaintBlend.Clear ? PaintBlend.Normal : PaintingOptions.Blend, Background = (uint)BackgroundColour() } : null,
+            Painting = PaintingTool ? PaintingOptions with
+            {
+                Family = _tool == Tool.Brush || _tool == Tool.Eraser && PaintingOptions.EraserMode == 0 ? PaintingOptions.Family : PaintTipFamily.Round,
+                Antialias = !(_tool == Tool.Brush || _tool == Tool.Eraser && PaintingOptions.EraserMode == 0) || PaintingOptions.Antialias,
+                Pencil = _tool == Tool.Pencil || _tool == Tool.Eraser && PaintingOptions.EraserMode == 1, Symmetry = _tool is Tool.Brush or Tool.Pencil or Tool.Eraser ? PaintingOptions.Symmetry : BrushSymmetry.Off, Blend = _tool == Tool.ArtHistory && PaintingOptions.Blend is not (PaintBlend.Normal or PaintBlend.Darken or PaintBlend.Lighten or PaintBlend.Hue or PaintBlend.Saturation or PaintBlend.Color or PaintBlend.Luminosity) || _tool is Tool.Clone or Tool.PatternStamp or Tool.HistoryBrush && PaintingOptions.Blend == PaintBlend.Clear ? PaintBlend.Normal : PaintingOptions.Blend, Background = (uint)BackgroundColour() } : null,
             Healing = _tool == Tool.Remove ? HealingMode.ContentAware : _options.Brush.Healing,
             Erasing = _tool == Tool.Eraser && !PaintingOptions.EraseToHistory || _tool == Tool.Brush && _options.Erase,
             Mode = _tool switch
@@ -5150,7 +5167,8 @@ public sealed partial class MainWindow : Window
                 if (original is not null) LayerProtection.Enforce(original.Document, target, "Preview");
                 return applied;
             }), cancellation.Token);
-            if (!changed || cancellation.IsCancellationRequested || version != _previewVersion || !ReferenceEquals(_preview, preview)) return;
+            if (cancellation.IsCancellationRequested || version != _previewVersion || !ReferenceEquals(_preview, preview)) return;
+            if (!changed) { _canvas.PreviewDocument = null; _canvas.InvalidateVisual(); return; }
             _canvas.PreviewDocument = next.Document; _preview = next; adopted = true; preview.Dispose();
             completed?.Invoke();
             if (_cameraRaw is { } panel) panel.ShowScope(_cameraRawScope);
@@ -5480,6 +5498,7 @@ public sealed partial class MainWindow : Window
             initial.Content = EditorPreferences.Current.PlaceholderText ? Localize.Text("Your text") : "";
             initial.StyleRuns = null; initial.ColorRuns = null; initial.FontRuns = null;
             _text = TextSession.New(initial, origin);
+            _text.InsertAbove = Selected;
             _history.Begin("Type", document, Selected);
         }
         _canvas.BeginText();
@@ -6464,7 +6483,15 @@ public sealed partial class MainWindow : Window
                 DefaultExtension = extension, FileTypeChoices = [new FilePickerFileType(extension.ToUpperInvariant()) { Patterns = ["*." + extension] }],
             });
             if (file?.TryGetLocalPath() is not { } path) return;
-            await WorkScheduler.Run(_ => { AtomicFile.WriteBytes(path, result.Bytes); return true; });
+            if (result.Options.Format == ExportFormat.Psd)
+            {
+                using var lease = new DocumentLease(document);
+                var notes = await WorkScheduler.Run(token => Compositor.Core.IO.PSD.PsdWriter.Write(lease.Document, path, token));
+                if (notes.Count > 0)
+                    await ConfirmDialog.Tell(this, "Photoshop conversion report", string.Join("\n", notes.Take(30).Select(note =>
+                        (note.Layer.Length > 0 ? note.Layer + ": " : "") + Localize.Text(note.Message))) + (notes.Count > 30 ? "\n…" : ""));
+            }
+            else await WorkScheduler.Run(_ => { AtomicFile.WriteBytes(path, result.Bytes); return true; });
             foreach (var (scale, suffix) in result.Extras)
             {
                 var sized = result.Options with { Width = Math.Max(1, (int)Math.Round(document.Width * scale)), Height = Math.Max(1, (int)Math.Round(document.Height * scale)), CanvasWidth = 0, CanvasHeight = 0 };

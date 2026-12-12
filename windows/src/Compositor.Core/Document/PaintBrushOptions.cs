@@ -4,6 +4,7 @@ namespace Compositor.Core.Document;
 
 public enum BrushControl { Off, Fade, PenPressure, PenTilt, StylusWheel, Rotation, Direction, InitialDirection }
 public enum PaintBlend { Normal, Dissolve, Behind, Clear, Darken, Multiply, ColorBurn, LinearBurn, DarkerColor, Lighten, Screen, ColorDodge, LinearDodgeAdd, LighterColor, Overlay, SoftLight, HardLight, VividLight, LinearLight, PinLight, HardMix, Difference, Exclusion, Subtract, Divide, Hue, Saturation, Color, Luminosity }
+public enum PaintTipFamily { Round, Pen, Graphite }
 public enum BrushSymmetry { Off, Vertical, Horizontal, DualAxis, Diagonal, Wavy, Circle, Spiral, Parallel, Radial, Mandala, SelectedPath }
 public readonly record struct PenSample(float Pressure = 1, float TiltX = 0, float TiltY = 0, float Rotation = 0, float Wheel = 1);
 
@@ -13,6 +14,8 @@ public sealed record PaintBrushOptions
     public PaintBlend Blend { get; init; }
     public double Flow { get; init; } = 1;
     public bool Pencil { get; init; }
+    public PaintTipFamily Family { get; init; }
+    public bool Antialias { get; init; } = true;
     public bool AutoErase { get; init; }
     public bool Airbrush { get; init; }
     public bool FlipX { get; init; }
@@ -134,7 +137,7 @@ public sealed record PaintBrushOptions
     [JsonIgnore] public IReadOnlyList<PenSample>? Samples { get; init; }
     [JsonIgnore] public MixerReservoir? Reservoir { get; init; }
 
-    public bool IsValid => GetType().GetProperties().Where(p => p.PropertyType == typeof(double)).All(p => double.IsFinite((double)p.GetValue(this)!))
+    public bool IsValid => Enum.IsDefined(Family) && GetType().GetProperties().Where(p => p.PropertyType == typeof(double)).All(p => double.IsFinite((double)p.GetValue(this)!))
         && GetType().GetProperties().Where(p => p.PropertyType.IsEnum).All(p => Enum.IsDefined(p.PropertyType, p.GetValue(this)!))
         && ArtArea is >= 1 and <= 500 && ArtTolerance is >= 0 and <= 1 && ArtStyle is >= 0 and <= 9 && EraserMode is >= 0 and <= 2
         && Flow is >= 0 and <= 1 && Tip is >= 0 and < 24 && DualTip is >= 0 and < 24

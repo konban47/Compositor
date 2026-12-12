@@ -9,6 +9,8 @@ using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Compositor.Core.Document;
 using Compositor.Core.Model;
+using Compositor.Core.Format;
+using LayerTransform = Compositor.Core.Model.LayerTransform;
 using SkiaSharp;
 
 namespace Compositor.Desktop;
@@ -28,7 +30,7 @@ internal static partial class Program
             Dispatcher.UIThread.RunJobs();
             using var frame = window.CaptureRenderedFrame();
             frame!.Save(output, new PngBitmapEncoderOptions());
-            Console.WriteLine("PASS: selected-layer move, hidden handles, canvas hit selection, Hand pan, eyes, row drag/undo, Delete/undo, marching ants, drop import, Last Filter and Chinese labels.");
+            Console.WriteLine("PASS: selected-layer move, hidden handles, canvas hit selection, Hand pan, eyes, row drag/undo, Delete/undo, marching ants, drop import, Last Filter, numeric stepping, panel undo, canvas placement, Shift strokes and Chinese labels.");
             return 0;
         }
         catch (Exception error) { Console.Error.WriteLine(error); return 1; }
@@ -102,6 +104,15 @@ public sealed partial class MainWindow
         SetTool(Tool.Move); _snappingOn = false; UpdateLayout(); _canvas.Fit();
         Point Aim(SKPoint point) => _canvas.TranslatePoint(_canvas.InView(point), this)!.Value;
         // Change the selected row AFTER entering Move: this caught the stale transform-box bug.
+        SelectLayerRow(first.ID); UpdateLayout();
+        _canvas.Focus();
+        var originals = document.Layers.Count;
+        this.KeyPress(Key.Right, RawInputModifiers.Alt | RawInputModifiers.Shift, PhysicalKey.ArrowRight, null);
+        Check(document.Layers.Count == originals + 1 && Selected != first.ID &&
+            document.Layers.Single(l => l.ID == Selected).Transform.X == first.Transform.X + 10, "Copy and nudge shortcut failed.");
+        Undo();
+        first = document.Layers.Single(l => l.ID == first.ID);
+        second = document.Layers.Single(l => l.ID == second.ID);
         SelectLayerRow(first.ID); UpdateLayout();
         var viewport = _canvas.Viewport; var other = second.Transform; var before = first.Transform;
         Drag(Aim(new SKPoint(60, 60)), Aim(new SKPoint(75, 70)));
@@ -179,7 +190,61 @@ public sealed partial class MainWindow
         Check(_lastFilterName == "Vignette", "Applying a filter did not remember it.");
         var cancelTask = ApplyFilter(FilterKind.GaussianBlur);
         Dispatcher.UIThread.RunJobs();
-        OwnedWindows.OfType<FilterDialog>().Single().Close(); Finish(cancelTask);
+        static void KeyOn(Control control, Key key, KeyModifiers modifiers) =>
+            control.RaiseEvent(new KeyEventArgs { RoutedEvent = KeyDownEvent, Key = key, KeyModifiers = modifiers });
+        Check(NumericSteps.ForRange(10) == 1 && NumericSteps.ForRange(9.98) == .1 && NumericSteps.ForRange(1) == .01,
+            "Narrow fields lost their fine increments.");
+        var draft = OwnedWindows.OfType<FilterDialog>().Single();
+        var amount = draft.GetVisualDescendants().OfType<ValueBox>().First();
+        amount.Text = "13";
+        KeyOn(amount, Key.Up, KeyModifiers.Shift);
+        Check(amount.Value == 23, "Shift+Up should step from the typed value.");
+        KeyOn(amount, Key.Down, KeyModifiers.None);
+        Check(amount.Value == 22, "Down did not subtract one.");
+        KeyOn(amount, Key.Z, KeyModifiers.Control);
+        Check(amount.Value == 23, "Filter undo missed the previous setting.");
+        KeyOn(amount, Key.Z, KeyModifiers.Control | KeyModifiers.Shift);
+        Check(amount.Value == 22, "Filter redo failed.");
+        var previewOff = false;
+        draft.Preview = settings => previewOff = settings is null;
+        draft.GetVisualDescendants().OfType<CheckBox>().Single(b => Equals(b.Content, Localize.Text("Preview"))).IsChecked = false;
+        KeyOn(amount, Key.Up, KeyModifiers.None);
+        Check(previewOff, "A field change re-enabled preview.");
+        draft.Close(); Finish(cancelTask);
+        var placement = FilterDialog.Ask(this, FilterKind.ProgressiveBlur, new());
+        Dispatcher.UIThread.RunJobs();
+        draft = OwnedWindows.OfType<FilterDialog>().Single();
+        var oldLine = draft.Current();
+        draft.SetPlacement(new(20, 30), new(62, 90));
+        Check(draft.Current() is { ProgressiveStartX: 20, ProgressiveStartY: 30, ProgressiveEndX: 62, ProgressiveEndY: 90 },
+            "Filter canvas points were not applied.");
+        KeyOn(draft, Key.Z, KeyModifiers.Control);
+        Check(draft.Current().ProgressiveStartX == oldLine.ProgressiveStartX && draft.Current().ProgressiveEndY == oldLine.ProgressiveEndY,
+            "One undo must restore both endpoints.");
+        draft.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Tag, "place-on-canvas")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Dispatcher.UIThread.RunJobs();
+        var overlay = draft.OwnedWindows.Single();
+        overlay.MouseDown(new(50, 45), MouseButton.Left);
+        overlay.MouseMove(new(85, 80), RawInputModifiers.LeftMouseButton);
+        overlay.MouseUp(new(85, 80), MouseButton.Left);
+        Dispatcher.UIThread.RunJobs();
+        Check(!_canvas.PlacingFilter && draft.Opacity == 1 && draft.Current().ProgressiveStartY != oldLine.ProgressiveStartY,
+            "Canvas placement did not finish.");
+        draft.Close(); Finish(placement);
+        var hsv = new AdjustmentDialog(new LayerAdjustment { Kind = AdjustmentKind.HueSaturation });
+        hsv.Show(this);
+        Dispatcher.UIThread.RunJobs();
+        var hueField = hsv.GetVisualDescendants().OfType<ValueBox>().Single(x => Equals(x.Tag, "Hue value"));
+        hueField.Value = 32;
+        KeyOn(hueField, Key.Z, KeyModifiers.Control);
+        Check(hueField.Value == 0, "Hue/Saturation undo did not restore the draft.");
+        KeyOn(hueField, Key.Y, KeyModifiers.Control);
+        Check(hueField.Value == 32, "Hue/Saturation redo did not restore the edit.");
+        hsv.Close();
+        _canvas.ConstrainPaintPoint(new(10, 15), true);
+        _canvas.ConstrainPaintPoint(new(40, 17), true);
+        Check(_canvas.ConstrainPaintPoint(new(45, 90), true) == new SKPoint(45, 15), "Shift release left its axis.");
+        _canvas.ConstrainPaintPoint(default, false);
         Check(_lastFilterName == "Vignette", "Cancel replaced the last filter.");
         var ink = InkOf(document.Layers.Single(l => l.ID == first.ID).Asset!.Image);
         this.KeyPress(Key.F, RawInputModifiers.Control | RawInputModifiers.Alt, PhysicalKey.F, "f");

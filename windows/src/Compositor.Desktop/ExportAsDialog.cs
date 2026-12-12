@@ -14,11 +14,11 @@ namespace Compositor.Desktop;
 /// <summary>Export As, laid out as Photoshop's: the sizes to export and the list on the left, the preview in the middle, the settings on the right.</summary>
 internal sealed class ExportAsDialog : DialogWindow
 {
-    private static readonly ExportFormat[] Formats = [ExportFormat.Png, ExportFormat.Jpeg, ExportFormat.Gif, ExportFormat.Pdf, ExportFormat.Tiff, ExportFormat.Exr];
+    private static readonly ExportFormat[] Formats = [ExportFormat.Png, ExportFormat.Jpeg, ExportFormat.Gif, ExportFormat.Pdf, ExportFormat.Tiff, ExportFormat.Exr, ExportFormat.WebP, ExportFormat.Psd];
     private static readonly double[] Scales = [.25, .5, .75, 1, 1.5, 2, 3, 4];
     private readonly CanvasDocument _document;
     private readonly DocumentLease _lease;
-    private readonly ComboBox _format = new() { ItemsSource = new[] { "PNG", "JPG", "GIF", "PDF", "TIFF", "EXR" }, Width = 170, Tag = "export-format" };
+    private readonly ComboBox _format = new() { ItemsSource = new[] { "PNG", "JPG", "GIF", "PDF", "TIFF", "EXR", "WebP", "PSD" }, Width = 170, Tag = "export-format" };
     private readonly NumericUpDown _width = Number(1, 1, DocumentLimits.MaxSide), _height = Number(1, 1, DocumentLimits.MaxSide), _percent = Number(100, 1, 1600);
     private readonly NumericUpDown _canvasWidth = Number(1, 1, DocumentLimits.MaxSide), _canvasHeight = Number(1, 1, DocumentLimits.MaxSide);
     private readonly Slider _quality = new() { Minimum = 1, Maximum = 100, Value = 90, Width = 170, Tag = "export-quality" };
@@ -38,6 +38,12 @@ internal sealed class ExportAsDialog : DialogWindow
     private readonly Image _thumbnail = new() { Width = 60, Height = 36, Stretch = Stretch.Uniform };
     private readonly NumericUpDown _zoom = Number(100, 6, 1600);
     private readonly Button _export;
+    private readonly Control[] _flatControls;
+    private readonly TextBlock _psdNote = new()
+    {
+        Text = Localize.Text("Layered PSD uses the original size. Text and smart objects become pixels. Styles and adjustments are preserved in the composite preview only."),
+        TextWrapping = TextWrapping.Wrap, FontSize = 12, Margin = new Thickness(0, 12), IsVisible = false
+    };
     private readonly StackPanel _rows = new() { Spacing = 4 };
     private readonly List<(ComboBox Size, TextBox Suffix, Control Row)> _scaleRows = [];
     private readonly Button[] _tabs = new Button[2];
@@ -49,7 +55,7 @@ internal sealed class ExportAsDialog : DialogWindow
     private int _revision;
     internal (ExportOptions Options, byte[] Bytes)? Result { get; private set; }
     /// <summary>The further sizes asked for: each exports beside the main file with its suffix.</summary>
-    internal IReadOnlyList<(double Scale, string Suffix)> ExtraSizes => [.. _scaleRows.Skip(1).Select(r => (Scales[Math.Max(0, r.Size.SelectedIndex)], r.Suffix.Text ?? ""))];
+    internal IReadOnlyList<(double Scale, string Suffix)> ExtraSizes => Format == ExportFormat.Psd ? [] : [.. _scaleRows.Skip(1).Select(r => (Scales[Math.Max(0, r.Size.SelectedIndex)], r.Suffix.Text ?? ""))];
 
     internal ExportAsDialog(CanvasDocument document, ExportFormat format = ExportFormat.Png)
     {
@@ -124,6 +130,8 @@ internal sealed class ExportAsDialog : DialogWindow
         var metadata = new StackPanel { Spacing = 4, Children = { _metaNone, _metaCopyright } };
         var color = new StackPanel { Spacing = 6, Children = { Row("Mode", _colorSpace), _transparent, Row("Background", _background) } };
         var column = new StackPanel { Spacing = 4, Children = { settings, DialogKit.Group("Image Size", imageSize), DialogKit.Group("Canvas Size", canvasSize), DialogKit.Group("Metadata", metadata), DialogKit.Group("Color Space", color) } };
+        _flatControls = [scale, imageSize, canvasSize, metadata, color];
+        settings.Children.Add(_psdNote);
         if (document.Image.Depth > 8)
             column.Children.Add(new TextBlock { Text = Localize.Text(Compositor.Core.Rendering.DocumentRenderer.SupportsDeepComposite(document)
                 ? "PNG supports up to 16 bits. Use TIFF for 32-bit floating-point output or EXR for HDR highlights."
@@ -180,6 +188,7 @@ internal sealed class ExportAsDialog : DialogWindow
     private ExportFormat Format => Formats[Math.Max(0, _format.SelectedIndex)];
     private ExportOptions Options()
     {
+        if (Format == ExportFormat.Psd) return new(Format, _document.Width, _document.Height);
         var pdf = Format == ExportFormat.Pdf; var noMetadata = Format is ExportFormat.Pdf or ExportFormat.Exr;
         int width = (int)(_width.Value ?? 1), height = (int)(_height.Value ?? 1), canvasWidth = (int)(_canvasWidth.Value ?? width), canvasHeight = (int)(_canvasHeight.Value ?? height);
         return new(Format, width, height, (int)_quality.Value, _transparent.IsChecked == true, _background.SelectedIndex == 1 ? SKColors.Black : SKColors.White, pdf ? EditorPreferences.Current.PdfResolution : _document.Resolution,
@@ -201,11 +210,14 @@ internal sealed class ExportAsDialog : DialogWindow
     {
         if (_closed || _export is null) return;
         var format = Format;
+        _psdNote.IsVisible = format == ExportFormat.Psd;
+        foreach (var control in _flatControls) control.IsEnabled = format != ExportFormat.Psd;
         _colorSpace.IsEnabled = format is ExportFormat.Jpeg or ExportFormat.Pdf or ExportFormat.Tiff; if (!_colorSpace.IsEnabled || _colorSpace.SelectedIndex == 2 && format != ExportFormat.Tiff) _colorSpace.SelectedIndex = 0;
-        _revision++; _export.IsEnabled = false; _qualityRow.IsVisible = _qualityScale.IsVisible = format == ExportFormat.Jpeg; _pdfRow.IsVisible = format == ExportFormat.Pdf;
-        _transparent.IsEnabled = _colorSpace.SelectedIndex == 0 && format is ExportFormat.Png or ExportFormat.Tiff or ExportFormat.Exr or ExportFormat.Gif;
-        _background.IsEnabled = format is not (ExportFormat.Png or ExportFormat.Tiff or ExportFormat.Exr) || _transparent.IsChecked != true;
+        _revision++; _export.IsEnabled = false; _qualityRow.IsVisible = _qualityScale.IsVisible = format is ExportFormat.Jpeg or ExportFormat.WebP; _pdfRow.IsVisible = format == ExportFormat.Pdf;
+        _transparent.IsEnabled = _colorSpace.SelectedIndex == 0 && format is ExportFormat.Png or ExportFormat.Tiff or ExportFormat.Exr or ExportFormat.Gif or ExportFormat.WebP;
+        _background.IsEnabled = format is not (ExportFormat.Png or ExportFormat.Tiff or ExportFormat.Exr or ExportFormat.WebP) || _transparent.IsChecked != true;
         _metaNone.IsEnabled = _metaCopyright.IsEnabled = format is not (ExportFormat.Pdf or ExportFormat.Exr);
+        ToolTip.SetTip(_quality, format == ExportFormat.WebP ? Localize.Text("WebP is lossless at 100% quality.") : null);
         _size.Text = Localize.Text("Rendering preview…"); _timer.Stop(); _timer.Start();
     }
     private void ShowZoom()
@@ -221,14 +233,19 @@ internal sealed class ExportAsDialog : DialogWindow
         _rendering = true; var revision = _revision; var options = Options();
         try
         {
-            var encoded = await Task.Run(() => ExportImage.Encode(_document, options));
+            // Encode PSD directly to the destination after the picker. Only its composite is needed here.
+            var encoded = await Task.Run(() => options.Format == ExportFormat.Psd
+                ? new ExportResult([], Compositor.Core.Rendering.DocumentRenderer.Render(_document))
+                : ExportImage.Encode(_document, options));
             if (_closed || revision != _revision) { encoded.Dispose(); return; }
             _encoded?.Dispose(); _encoded = encoded; _bitmap?.Dispose(); _bitmap = CanvasView.ToImage(encoded.Preview);
             _preview.Source = _bitmap; _thumbnail.Source = _bitmap;
             if (_original is null) { using var flat = await Task.Run(() => Compositor.Core.Rendering.DocumentRenderer.Render(_document)); if (!_closed) { _original = CanvasView.ToImage(flat); _before.Source = _original; } }
+            if (_closed || revision != _revision) return;
             ShowZoom();
-            var text = (((string[])_format.ItemsSource!)[Math.Max(0, _format.SelectedIndex)]) + $"   {encoded.Preview.Width} x {encoded.Preview.Height}   " + (encoded.Bytes.Length < 1024 ? encoded.Bytes.Length + " " + Localize.Text("bytes") : (encoded.Bytes.Length / 1024d).ToString("0.0", CultureInfo.InvariantCulture) + " KB");
-            _itemDetails.Text = text; _size.Text = ""; _export.IsEnabled = true;
+            var text = (((string[])_format.ItemsSource!)[Math.Max(0, _format.SelectedIndex)]) + $"   {(options.CanvasWidth > 0 ? options.CanvasWidth : options.Width)} x {(options.CanvasHeight > 0 ? options.CanvasHeight : options.Height)}   " + (encoded.Bytes.Length < 1024 ? encoded.Bytes.Length + " " + Localize.Text("bytes") : (encoded.Bytes.Length / 1024d).ToString("0.0", CultureInfo.InvariantCulture) + " KB");
+            _itemDetails.Text = options.Format == ExportFormat.Psd ? $"PSD   {options.Width} x {options.Height}" : text;
+            _size.Text = ""; _export.IsEnabled = true;
         }
         catch (Exception error) { if (!_closed && revision == _revision) _size.Text = Localize.Text(error.Message); }
         finally { _rendering = false; if (_closed) _lease.Dispose(); else if (revision != _revision) { _timer.Stop(); _timer.Start(); } }

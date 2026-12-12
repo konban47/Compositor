@@ -19,6 +19,8 @@ public sealed class CanvasDocument : IDisposable
     }
 
     public Guid ID { get; init; }
+    // Only isolated layer renders use a hidden base as coverage without drawing its color.
+    internal Guid? ClipCoverageOnly { get; set; }
     public int Width { get; set; }
     public int Height { get; set; }
     public double Resolution { get; set; } = 72;

@@ -32,13 +32,46 @@ internal static class PsdChannelCoder
     }
 
     public static byte[] Decode(int compression, int width, int height, PsdFileCursor input, long end,
-        bool largeDocument, PsdCrop? crop)
+        bool largeDocument, PsdCrop? crop, int depth = 8)
     {
         if (width <= 0 || height <= 0) return [];
         var cut = crop ?? new PsdCrop(0, 0, width, height);
         if (cut.X < 0 || cut.Y < 0 || cut.Width < 0 || cut.Height < 0
             || (long)cut.X + cut.Width > width || (long)cut.Y + cut.Height > height) throw PsdFailure.Truncated;
         if (compression == 1) return PackRows(width, height, input, end, RowCounts(input, height, largeDocument), crop);
+        if (compression is 2 or 3 && depth == 16)
+        {
+            // ZIP prediction uses big-endian differences, reset at each scanline.
+            var length = end - input.Offset;
+            if (length <= 0 || length > DocumentLimits.MaxAssetBytes || width > DocumentLimits.MaxSide * 2 ||
+                (long)width * height > DocumentLimits.MaxSurfacePixels * 2L) throw PsdFailure.TooLarge;
+            using var source = new MemoryStream(input.Bytes(checked((int)length)), false);
+            using var zip = new System.IO.Compression.ZLibStream(source, System.IO.Compression.CompressionMode.Decompress);
+            var decoded = MemoryBudget.Allocate<byte>(checked(cut.Width * cut.Height));
+            var scanline = new byte[width];
+            try
+            {
+                for (var y = 0; y < height; y++)
+                {
+                    input.Need(0);
+                    zip.ReadExactly(scanline);
+                    if (y < cut.Y || y >= cut.Y + cut.Height) continue;
+                    if (compression == 3)
+                    {
+                        ushort previous = 0;
+                        for (var x = 0; x < width; x += 2)
+                        {
+                            previous = unchecked((ushort)(previous + (scanline[x] << 8) + scanline[x + 1]));
+                            scanline[x] = (byte)(previous >> 8); scanline[x + 1] = (byte)previous;
+                        }
+                    }
+                    scanline.AsSpan(cut.X, cut.Width).CopyTo(decoded.AsSpan((y - cut.Y) * cut.Width));
+                }
+                if (zip.ReadByte() != -1) throw PsdFailure.Truncated;
+            }
+            catch (Exception error) when (error is EndOfStreamException or InvalidDataException) { throw PsdFailure.Truncated; }
+            return decoded;
+        }
         if (compression != 0) throw PsdFailure.Compression;
         var start = input.Offset;
         if ((long)width * height > end - start) throw PsdFailure.Truncated;
@@ -216,6 +249,23 @@ internal static class PsdChannelCoder
         return bitmap;
     }
 
+    public static SKBitmap Rgba16(int width, int height, byte[]? red, byte[]? green, byte[]? blue, byte[]? alpha)
+    {
+        static float Read(byte[]? plane, int index, float fallback = 0) => plane is null ? fallback :
+            System.Buffers.Binary.BinaryPrimitives.ReadUInt16BigEndian(plane.AsSpan(index * 2)) / 65535f;
+        var bitmap = Bitmaps.Allocate(DeepPixels.Info(width, height));
+        var values = System.Runtime.InteropServices.MemoryMarshal.Cast<byte, float>(bitmap.GetPixelSpan());
+        for (var y = 0; y < height; y++)
+        for (var x = 0; x < width; x++)
+        {
+            var at = y * bitmap.RowBytes / 4 + x * 4;
+            var i = y * width + x;
+            values[at] = Read(red, i); values[at + 1] = Read(green, i);
+            values[at + 2] = Read(blue, i); values[at + 3] = Read(alpha, i, 1);
+        }
+        return bitmap;
+    }
+
     /// <summary>An 8-bit grayscale mask: white reveals, black hides.</summary>
     public static SKBitmap Gray(int width, int height, byte[] gray)
     {
@@ -239,7 +289,7 @@ internal static class PsdFailure
         "This Photoshop file uses a format version Compositor can't read.");
 
     public static ImportException ColorMode => new(ImportError.Unsupported,
-        "Only 8-bit RGB or CMYK Photoshop files can be imported.");
+        "Only 8-bit or 16-bit RGB and 8-bit CMYK Photoshop files can be imported.");
 
     public static ImportException Compression => new(ImportError.Unsupported,
         "This Photoshop file uses a layer compression method that isn't supported.");

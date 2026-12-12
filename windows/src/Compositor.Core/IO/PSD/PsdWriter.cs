@@ -21,10 +21,9 @@ public static class PsdWriter
 {
     public static IReadOnlyList<PsdWriteNote> Write(CanvasDocument document, string path, CancellationToken cancellation = default)
     {
-        using var stream = new MemoryStream();
-        var notes = Write(document, stream, cancellation);
-        AtomicFile.WriteBytes(path, stream.ToArray());
-        return notes;
+        IReadOnlyList<PsdWriteNote>? notes = null;
+        AtomicFile.Write(path, stream => notes = Write(document, stream, cancellation), cancellation);
+        return notes!;
     }
 
     public static IReadOnlyList<PsdWriteNote> Write(CanvasDocument document, Stream output, CancellationToken cancellation = default)
@@ -36,20 +35,15 @@ public static class PsdWriter
             notes.Add(new("", "32-bit pixels were written as 16 bits per channel; values past white were clipped."));
         if (document.Image.Mode != Format.ImageMode.RGB) notes.Add(new("", "The image was written in RGB color."));
         var depth = deep ? 16 : 8;
-        var records = new List<Record>();
-        try
-        {
-            foreach (var layer in Ordered(document)) { cancellation.ThrowIfCancellationRequested(); records.Add(Prepare(document, layer, depth, notes)); }
-            var writer = new BigEndian(output);
-            // Header.
-            writer.Ascii("8BPS"); writer.U16(1); writer.Bytes(new byte[6]);
-            writer.U16(4); writer.U32((uint)document.Height); writer.U32((uint)document.Width); writer.U16((ushort)depth); writer.U16(3);
-            writer.U32(0); // Color mode data.
-            Resources(writer, document);
-            LayersAndMasks(writer, records, depth, cancellation);
-            Composite(writer, document, depth, cancellation);
-        }
-        finally { foreach (var record in records) record.Dispose(); }
+        var order = Ordered(document).ToList();
+        var writer = new BigEndian(output);
+        // Header.
+        writer.Ascii("8BPS"); writer.U16(1); writer.Bytes(new byte[6]);
+        writer.U16(4); writer.U32((uint)document.Height); writer.U32((uint)document.Width); writer.U16((ushort)depth); writer.U16(3);
+        writer.U32(0); // Color mode data.
+        Resources(writer, document);
+        LayersAndMasks(writer, document, order, depth, notes, cancellation);
+        Composite(writer, document, depth, cancellation);
         return notes;
     }
 
@@ -75,7 +69,7 @@ public static class PsdWriter
 
     private enum Section { None, Group, Divider }
 
-    private sealed class Record : IDisposable
+    private sealed class Record
     {
         public required string Name { get; init; }
         public SKRectI Bounds { get; init; }
@@ -85,11 +79,11 @@ public static class PsdWriter
         public bool MaskDisabled { get; init; }
         public required string Blend { get; init; }
         public byte Opacity { get; init; }
+        public byte Fill { get; init; } = 255;
         public bool Clipped { get; init; }
         public bool Hidden { get; init; }
         public Section Section { get; init; }
         public int Id { get; init; }
-        public void Dispose() { }
     }
 
     private static Record Prepare(CanvasDocument document, (ImageLayer Layer, Section Section) item, int depth, List<PsdWriteNote> notes)
@@ -101,6 +95,7 @@ public static class PsdWriter
             Name = section == Section.Divider ? "</Layer group>" : layer.Name,
             Blend = section == Section.Group && layer.BlendMode == Format.LayerBlendMode.Normal ? "pass" : blend,
             Opacity = (byte)Math.Clamp(Math.Round(layer.Opacity * 255), 0, 255),
+            Fill = (byte)Math.Clamp(Math.Round(layer.FillOpacity * 255), 0, 255),
             Clipped = section == Section.None && layer.MaskSourceID is not null,
             Hidden = !layer.IsVisible,
             Section = section,
@@ -116,7 +111,6 @@ public static class PsdWriter
         else if (layer.Shape is not null) notes.Add(new(layer.Name, "The shape was written as pixels."));
         else if (layer.SmartObject is not null) notes.Add(new(layer.Name, "The smart object was written as pixels."));
         if (layer.Effects is not null) notes.Add(new(layer.Name, "Layer styles are not written; the composite image includes them."));
-        if (layer.FillOpacity < 1) notes.Add(new(layer.Name, "Fill opacity was not written."));
         var (bounds, channels) = Pixels(document, layer, depth);
         SKRectI maskBounds = default; byte[]? mask = null;
         if (layer.Mask is { } m && !bounds.IsEmpty)
@@ -127,7 +121,7 @@ public static class PsdWriter
         }
         return new Record
         {
-            Name = record.Name, Blend = record.Blend, Opacity = record.Opacity, Clipped = record.Clipped, Hidden = record.Hidden,
+            Name = record.Name, Blend = record.Blend, Opacity = record.Opacity, Fill = record.Fill, Clipped = record.Clipped, Hidden = record.Hidden,
             Section = section, Id = record.Id, Bounds = bounds, Channels = channels, MaskBounds = maskBounds, Mask = mask,
             MaskDisabled = layer.Mask is { IsEnabled: false },
         };
@@ -142,25 +136,14 @@ public static class PsdWriter
         var alone = solo.Layers.Single();
         alone.ParentID = null; alone.IsVisible = true; alone.Opacity = 1; alone.BlendMode = Format.LayerBlendMode.Normal;
         alone.MaskSourceID = null; alone.Mask = null; alone.Effects = null; alone.FillOpacity = 1;
-        float[] floats; int width = document.Width, height = document.Height;
-        if (depth == 16 && DocumentRenderer.SupportsDeepComposite(solo))
-        {
-            using var rendered = DocumentRenderer.RenderDeep(solo);
-            using var plain = DeepPixels.From(rendered);
-            floats = MemoryMarshal.Cast<byte, float>(plain.GetPixelSpan()).ToArray();
-            width = plain.Width; height = plain.Height;
-            if (plain.RowBytes != width * 16) floats = Rows(floats, plain.RowBytes / 4, width, height);
-        }
-        else
-        {
-            using var rendered = DocumentRenderer.Render(solo);
-            using var plain = DeepPixels.From(rendered);
-            floats = MemoryMarshal.Cast<byte, float>(plain.GetPixelSpan()).ToArray();
-            if (plain.RowBytes != width * 16) floats = Rows(floats, plain.RowBytes / 4, width, height);
-        }
+        using var rendered = depth == 16 && DocumentRenderer.SupportsDeepComposite(solo)
+            ? DocumentRenderer.RenderDeep(solo) : DocumentRenderer.Render(solo);
+        using var plain = DeepPixels.From(rendered);
+        var floats = MemoryMarshal.Cast<byte, float>(plain.GetPixelSpan());
+        int width = plain.Width, height = plain.Height, stride = plain.RowBytes / 4;
         int left = width, top = height, right = 0, bottom = 0;
         for (var y = 0; y < height; y++) for (var x = 0; x < width; x++)
-            if (floats[(y * width + x) * 4 + 3] > 0) { left = Math.Min(left, x); right = Math.Max(right, x + 1); top = Math.Min(top, y); bottom = Math.Max(bottom, y + 1); }
+            if (floats[y * stride + x * 4 + 3] > 0) { left = Math.Min(left, x); right = Math.Max(right, x + 1); top = Math.Min(top, y); bottom = Math.Max(bottom, y + 1); }
         if (right <= left) return (SKRectI.Empty, null);
         var bounds = new SKRectI(left, top, right, bottom);
         var channels = new ushort[4][];
@@ -169,17 +152,10 @@ public static class PsdWriter
         {
             var plane = new ushort[bounds.Width * bounds.Height];
             for (var y = 0; y < bounds.Height; y++) for (var x = 0; x < bounds.Width; x++)
-                plane[y * bounds.Width + x] = (ushort)Math.Clamp(Math.Round(floats[((y + top) * width + x + left) * 4 + c] * scale), 0, scale);
+                plane[y * bounds.Width + x] = (ushort)Math.Clamp(Math.Round(floats[(y + top) * stride + (x + left) * 4 + c] * scale), 0, scale);
             channels[c] = plane;
         }
         return (bounds, channels);
-    }
-
-    private static float[] Rows(float[] floats, int stride, int width, int height)
-    {
-        var packed = new float[width * height * 4];
-        for (var y = 0; y < height; y++) Array.Copy(floats, y * stride, packed, y * width * 4, width * 4);
-        return packed;
     }
 
     /// <summary>The layer's pixel mask over the layer's own bounds, 0 outside what the mask covers.</summary>
@@ -232,15 +208,20 @@ public static class PsdWriter
         writer.U32((uint)section.Length); writer.Bytes(section.ToArray());
     }
 
-    private static void LayersAndMasks(BigEndian writer, List<Record> records, int depth, CancellationToken cancellation)
+    private static void LayersAndMasks(BigEndian writer, CanvasDocument document, List<(ImageLayer Layer, Section Section)> records,
+        int depth, List<PsdWriteNote> notes, CancellationToken cancellation)
     {
         using var info = new MemoryStream(); var layers = new BigEndian(info);
         // A negative count says the first alpha channel is the composite's transparency.
         layers.U16(unchecked((ushort)(short)-records.Count));
-        var data = new List<byte[]>();
-        foreach (var record in records)
+        // PSD lists every channel length before any pixels. Spool compressed planes one layer
+        // at a time so large files do not accumulate several full copies in managed memory.
+        using var data = new FileStream(Path.Combine(Path.GetTempPath(), Path.GetRandomFileName()), FileMode.CreateNew,
+            FileAccess.ReadWrite, FileShare.None, 65536, FileOptions.DeleteOnClose | FileOptions.SequentialScan);
+        foreach (var layer in records)
         {
             cancellation.ThrowIfCancellationRequested();
+            var record = Prepare(document, layer, depth, notes);
             var b = record.Bounds;
             layers.I32(b.Top); layers.I32(b.Left); layers.I32(b.Bottom); layers.I32(b.Right);
             var channels = new List<(short Id, byte[] Data)>();
@@ -274,6 +255,7 @@ public static class PsdWriter
                 Tagged(e, "luni", unicode.ToArray());
             }
             using (var id = new MemoryStream()) { new BigEndian(id).U32((uint)record.Id); Tagged(e, "lyid", id.ToArray()); }
+            if (record.Fill != 255) Tagged(e, "iOpa", [record.Fill, 0, 0, 0]);
             if (record.Section != Section.None)
             {
                 using var divider = new MemoryStream(); var d = new BigEndian(divider);
@@ -282,14 +264,23 @@ public static class PsdWriter
                 Tagged(e, "lsct", divider.ToArray());
             }
             layers.U32((uint)extra.Length); layers.Bytes(extra.ToArray());
-            data.AddRange(channels.Select(c => c.Data));
+            foreach (var channel in channels) data.Write(channel.Data);
         }
-        foreach (var bytes in data) layers.Bytes(bytes);
-        if (info.Length % 2 == 1) layers.Bytes([0]);
-        using var section = new MemoryStream(); var all = new BigEndian(section);
-        all.U32((uint)info.Length); all.Bytes(info.ToArray());
-        all.U32(0); // Global layer mask info.
-        writer.U32((uint)section.Length); writer.Bytes(section.ToArray());
+        var length = checked((uint)(info.Length + data.Length));
+        var layerBytes = checked(length + (length & 1));
+        writer.U32(checked(layerBytes + 8));
+        writer.U32(layerBytes);
+        writer.Bytes(info.GetBuffer().AsSpan(0, (int)info.Length));
+        data.Position = 0;
+        var buffer = new byte[65536];
+        int read;
+        while ((read = data.Read(buffer)) != 0)
+        {
+            cancellation.ThrowIfCancellationRequested();
+            writer.Bytes(buffer.AsSpan(0, read));
+        }
+        if (length != layerBytes) writer.Bytes([0]);
+        writer.U32(0);
     }
 
     private static void Tagged(BigEndian writer, string key, byte[] data)
@@ -346,37 +337,25 @@ public static class PsdWriter
 
     private static void Composite(BigEndian writer, CanvasDocument document, int depth, CancellationToken cancellation)
     {
-        float[] floats; int width, height, stride;
-        if (depth == 16 && DocumentRenderer.SupportsDeepComposite(document))
+        using var rendered = depth == 16 && DocumentRenderer.SupportsDeepComposite(document)
+            ? DocumentRenderer.RenderDeep(document) : DocumentRenderer.Render(document);
+        using var plain = DeepPixels.From(rendered);
+        var pixels = MemoryMarshal.Cast<byte, float>(plain.GetPixelSpan());
+        int width = plain.Width, height = plain.Height, stride = plain.RowBytes / 4;
+        var row = new byte[width * (depth / 8)];
+        writer.U16(0); // Uncompressed planar composite, streamed in display order.
+        for (var channel = 0; channel < 4; channel++)
+        for (var y = 0; y < height; y++)
         {
-            using var rendered = DocumentRenderer.RenderDeep(document); using var plain = DeepPixels.From(rendered);
-            floats = MemoryMarshal.Cast<byte, float>(plain.GetPixelSpan()).ToArray(); width = plain.Width; height = plain.Height; stride = plain.RowBytes / 4;
+            cancellation.ThrowIfCancellationRequested();
+            for (var x = 0; x < width; x++)
+            {
+                var value = Math.Clamp(pixels[y * stride + x * 4 + channel], 0, 1);
+                if (depth == 16) BinaryPrimitives.WriteUInt16BigEndian(row.AsSpan(x * 2), (ushort)Math.Round(value * 65535));
+                else row[x] = (byte)Math.Round(value * 255);
+            }
+            writer.Bytes(row);
         }
-        else
-        {
-            using var rendered = DocumentRenderer.Render(document); using var plain = DeepPixels.From(rendered);
-            floats = MemoryMarshal.Cast<byte, float>(plain.GetPixelSpan()).ToArray(); width = plain.Width; height = plain.Height; stride = plain.RowBytes / 4;
-        }
-        cancellation.ThrowIfCancellationRequested();
-        var scale = depth == 16 ? 65535.0 : 255.0;
-        var planes = new ushort[4][];
-        for (var c = 0; c < 4; c++)
-        {
-            var plane = new ushort[width * height];
-            for (var y = 0; y < height; y++) for (var x = 0; x < width; x++)
-                plane[y * width + x] = (ushort)Math.Clamp(Math.Round(floats[y * stride + x * 4 + c] * scale), 0, scale);
-            planes[c] = plane;
-        }
-        if (depth == 16)
-        {
-            writer.U16(0);
-            foreach (var plane in planes) foreach (var sample in plane) writer.U16(sample);
-            return;
-        }
-        writer.U16(1);
-        var packed = planes.SelectMany(plane => Enumerable.Range(0, height).Select(y => PackBits([.. plane.AsSpan(y * width, width).ToArray().Select(v => (byte)v)]))).ToArray();
-        foreach (var row in packed) writer.U16((ushort)row.Length);
-        foreach (var row in packed) writer.Bytes(row);
     }
 
     private sealed class BigEndian(Stream stream)

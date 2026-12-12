@@ -36,8 +36,8 @@ internal static class PsdDocumentBuilder
 
         var manifest = new ProjectManifest
         {
-            Version = records.Any(l => l.BlendModeValue >= LayerBlendMode.Dissolve) ? 34 : document.CmykProfile is not null || records.Any(l => l.MaskVectorEvenOdd is not null || l.Text?.StyleRuns is not null) ? 20 : records.Any(l => l.Text is not null) ? 18 : 11,
-            ImageSettings = document.CmykProfile is null ? null : new ImageSettings { CmykProfile = document.CmykProfile },
+            Version = records.Any(l => l.BlendModeValue >= LayerBlendMode.Dissolve) ? 34 : document.CmykProfile is not null || records.Any(l => l.MaskVectorEvenOdd is not null || l.Text?.StyleRuns is not null) ? 20 : document.Depth == 16 || records.Any(l => l.Text is not null) ? 18 : records.Any(l => l.Effects is not null) ? 15 : records.Any(l => l.FillOpacity is not null) ? 12 : 11,
+            ImageSettings = document.Depth == 16 ? new ImageSettings { Depth = 16 } : document.CmykProfile is null ? null : new ImageSettings { CmykProfile = document.CmykProfile },
             DocumentID = Guid.NewGuid(),
             Width = document.Width,
             Height = document.Height,
@@ -59,6 +59,7 @@ internal static class PsdDocumentBuilder
             notes.Add(new PsdConversionNote(name,
                 "Cropped to the canvas so the file fits in memory. Pixels outside the canvas weren't imported."));
         }
+        foreach (var message in layer.EffectNotes) notes.Add(new(name, message));
         switch (layer.Kind)
         {
             case PsdLayerKind.Text:
@@ -67,7 +68,7 @@ internal static class PsdDocumentBuilder
             case PsdLayerKind.SmartObject:
                 notes.Add(new PsdConversionNote(name, "The smart object was rasterized. Linked contents can't be edited."));
                 break;
-            case PsdLayerKind.Effects:
+            case PsdLayerKind.Effects when layer.Effects is null && layer.EffectNotes.Count == 0:
                 notes.Add(new PsdConversionNote(name, "Layer effects were discarded, so the appearance may differ."));
                 break;
             case PsdLayerKind.Vector:
@@ -122,6 +123,8 @@ internal static class PsdDocumentBuilder
             ParentID = layer.ParentId,
             IsGroup = layer.IsGroup,
             Opacity = Math.Clamp(layer.Opacity, 0, 1),
+            FillOpacity = layer.FillOpacity < 1 ? layer.FillOpacity : null,
+            Effects = layer.Effects,
             BlendMode = layer.IsGroup ? LayerBlendMode.Normal : PsdBlendMode.From(layer.BlendKey) ?? LayerBlendMode.Normal,
             Adjustment = adjustment,
         };
@@ -136,7 +139,7 @@ internal static class PsdDocumentBuilder
         if (image is not null)
         {
             record.ImageFile = Format.LayerMask.ExpectedImageFile(layer.Id);
-            images[layer.Id] = ImportedImage.Create(image, name);
+            images[layer.Id] = image.ColorType == SKColorType.RgbaF32 ? ImportedImage.CreateDeep(image, name) : ImportedImage.Create(image, name);
         }
         if (layer.Mask is not null)
         {

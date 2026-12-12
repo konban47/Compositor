@@ -144,7 +144,7 @@ public static partial class TextEdits
     /// A new text layer at <paramref name="origin"/>, holding the text and the style that drew it. The
     /// pixels and the style share one bitmap, which is what makes the layer still a live text layer.
     /// </summary>
-    public static Guid? Add(CanvasDocument document, LayerTextStyle style, SKPoint origin)
+    public static Guid? Add(CanvasDocument document, LayerTextStyle style, SKPoint origin, Guid? activeID = null)
     {
         if (document.Layers.Count >= LayerPlacement.MaxLayers) return null;
         if (Image(style, Variables(document, LayerName(style.Content))) is not { } image) return null;
@@ -155,7 +155,10 @@ public static partial class TextEdits
             ParentID = null,
             Text = new LayerText(style, image),
         };
-        document.Layers.Add(layer);
+        var active = document.Layers.FirstOrDefault(l => l.ID == activeID);
+        layer.ParentID = active is { IsGroup: true } ? active.ID : active?.ParentID;
+        layer.MaskSourceID = LayerPlacement.InheritedClip(document, active);
+        document.Layers.Insert(LayerPlacement.Above(document, active), layer);
         return layer.ID;
     }
 

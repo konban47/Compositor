@@ -25,6 +25,7 @@ internal abstract class DialogWindow : Window
     private static (PixelPoint Corner, bool Right)? _editPosition;
     protected DialogWindow()
     {
+        AddHandler(KeyDownEvent, NumericSteps.StepField, Avalonia.Interactivity.RoutingStrategies.Tunnel);
         Localize.Prepare(this);
         Background = Skin.ChromeBrush;
         WindowChrome.Frame(this);

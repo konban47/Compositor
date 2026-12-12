@@ -4,17 +4,17 @@ using SkiaSharp;
 
 namespace Compositor.Core.IO;
 
-public enum ExportFormat { Png, Jpeg, Pdf, Tiff, Exr, Gif, Psd }
+public enum ExportFormat { Png, Jpeg, Pdf, Tiff, Exr, Gif, Psd, WebP }
 public sealed record ExportOptions(ExportFormat Format, int Width, int Height, int Quality = 90,
     bool Transparency = true, SKColor? Background = null, double Resolution = 72, byte[]? CmykProfile = null, bool NativeColorMode = false,
     MetadataPolicy Metadata = MetadataPolicy.None, int CanvasWidth = 0, int CanvasHeight = 0, int Resample = -1, PdfPreset? Pdf = null)
 {
-    public string Extension => Format switch { ExportFormat.Jpeg => "jpg", ExportFormat.Pdf => "pdf", ExportFormat.Tiff => "tif", ExportFormat.Exr => "exr", ExportFormat.Gif => "gif", ExportFormat.Psd => "psd", _ => "png" };
+    public string Extension => Format switch { ExportFormat.Jpeg => "jpg", ExportFormat.Pdf => "pdf", ExportFormat.Tiff => "tif", ExportFormat.Exr => "exr", ExportFormat.Gif => "gif", ExportFormat.Psd => "psd", ExportFormat.WebP => "webp", _ => "png" };
     public bool IsValid => (CmykProfile is null || CmykColor.IsProfile(CmykProfile) && Format is ExportFormat.Jpeg or ExportFormat.Tiff or ExportFormat.Pdf) && Enum.IsDefined(Format) && Width > 0 && Height > 0
         && Width <= DocumentLimits.MaxSide && Height <= DocumentLimits.MaxSide
         && (long)Width * Height <= DocumentLimits.MaxSurfacePixels && Quality is >= 1 and <= 100
         && double.IsFinite(Resolution) && Resolution is >= 1 and <= 9600 && Enum.IsDefined(Metadata)
-        && (Metadata == MetadataPolicy.None || Format is ExportFormat.Png or ExportFormat.Jpeg or ExportFormat.Tiff or ExportFormat.Gif) && Pdf?.IsValid != false;
+        && (Metadata == MetadataPolicy.None || Format is ExportFormat.Png or ExportFormat.Jpeg or ExportFormat.Tiff or ExportFormat.Gif or ExportFormat.WebP) && Pdf?.IsValid != false;
 }
 
 public sealed class ExportResult(byte[] bytes, SKBitmap preview) : IDisposable
@@ -61,6 +61,14 @@ public static class ExportImage
         if ((long)document.Width * document.Height > DocumentLimits.MaxSurfacePixels)
             throw new InvalidOperationException("This canvas is too large for an export preview. Use Export PNG for tiled export.");
         if (options.Format == ExportFormat.Gif) return GifExport.Encode(document, options);
+        if (options.Format == ExportFormat.Psd)
+        {
+            if (options.Width != document.Width || options.Height != document.Height || options.CanvasWidth != 0 || options.CanvasHeight != 0)
+                throw new ArgumentException("Layered PSD uses the original size.", nameof(options));
+            using var stream = new MemoryStream();
+            PSD.PsdWriter.Write(document, stream);
+            return new ExportResult(stream.ToArray(), DocumentRenderer.Render(document));
+        }
         // Resize the complete composite, so rotated layers, masks and effects scale together.
         using var original = document.Image.Depth > 8 || document.Layers.Any(l => l.Asset?.Deep is not null) ? DocumentRenderer.RenderDeep(document) : DocumentRenderer.Render(document);
         using var resized = original.Resize(original.ColorType == SKColorType.RgbaF32 ? DeepPixels.Info(options.Width, options.Height) : Bitmaps.ColorInfo(options.Width, options.Height),
@@ -80,6 +88,17 @@ public static class ExportImage
         byte[] bytes;
         using var image = SKImage.FromBitmap(pixels);
         if (options.CmykProfile is not null) bytes = CmykColor.Encode(pixels, options);
+        else if (options.Format == ExportFormat.WebP)
+        {
+            if (pixels.Width > 16383 || pixels.Height > 16383)
+                throw new InvalidOperationException("WebP supports up to 16383 pixels per side.");
+            using var web = DeepImageCodec.Magick(pixels);
+            web.Depth = 8;
+            web.Quality = (uint)options.Quality;
+            web.Settings.SetDefine(ImageMagick.MagickFormat.WebP, "lossless", options.Quality == 100 ? "true" : "false");
+            if (ImageMetadata.Encode(document.Metadata, options.Metadata) is { } xmp) web.SetProfile(new ImageMagick.XmpProfile(xmp));
+            bytes = web.ToByteArray(ImageMagick.MagickFormat.WebP);
+        }
         else if (options.Format == ExportFormat.Exr) bytes = DeepImageCodec.EncodeExr(pixels);
         else if (options.Format == ExportFormat.Tiff || options.Format == ExportFormat.Png && (document.Image.ColorProfile is not null || document.Image.Depth > 8 || document.Image.Mode != Compositor.Core.Format.ImageMode.RGB || original.ColorType == SKColorType.RgbaF32))
             bytes = DeepImageCodec.EncodeMode(pixels, document.Image with { Mode = options.NativeColorMode && options.Format == ExportFormat.Tiff ? document.Image.Mode : Compositor.Core.Format.ImageMode.RGB, Depth = Math.Max(document.Image.Depth, document.Layers.Select(l => l.Asset?.BitDepth ?? 8).DefaultIfEmpty(8).Max()) }, options.Format == ExportFormat.Tiff, options.Resolution);
@@ -106,9 +125,9 @@ public static class ExportImage
                 ?? throw new IOException("The image encoder failed.");
             bytes = data.ToArray();
         }
-        bytes = ImageMetadata.AddToEncoded(bytes, options.Format, document.Metadata, options.Metadata);
+        if (options.Format != ExportFormat.WebP) bytes = ImageMetadata.AddToEncoded(bytes, options.Format, document.Metadata, options.Metadata);
         // JPEG preview includes actual compression artifacts. PDF is a single flattened image page.
-        using var decoded = options.CmykProfile is not null ? CmykColor.Proof(pixels, options.CmykProfile) : options.Format == ExportFormat.Jpeg ? SKBitmap.Decode(bytes) : null;
+        using var decoded = options.CmykProfile is not null ? CmykColor.Proof(pixels, options.CmykProfile) : options.Format is ExportFormat.Jpeg or ExportFormat.WebP ? SKBitmap.Decode(bytes) : null;
         var source = decoded ?? pixels;
         var factor = Math.Min(1, 520.0 / Math.Max(source.Width, source.Height));
         var preview = source.Resize(Bitmaps.ColorInfo(Math.Max(1, (int)(source.Width * factor)), Math.Max(1, (int)(source.Height * factor))),

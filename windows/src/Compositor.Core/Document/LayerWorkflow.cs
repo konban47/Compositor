@@ -37,6 +37,7 @@ public static class LayerWorkflow
         var parents = clone.Layers.ToDictionary(l => l.ID, l => l.ParentID);
         var folders = new HashSet<Guid>();
         for (var parent = parents.GetValueOrDefault(id); parent is { } folder && folders.Add(folder);) parent = parents.GetValueOrDefault(folder);
+        clone.ClipCoverageOnly = clone.Layers.FirstOrDefault(l => l.ID == id)?.MaskSourceID;
         var kept = clone.Descendants(id); kept.Add(id);
         foreach (var layer in clone.Layers)
         {
